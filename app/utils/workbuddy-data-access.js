@@ -17,6 +17,27 @@ const INVALID_PAYLOAD_ERROR = {
     message: '没有可提交的字段',
 };
 
+// SDK 异常时可能 resolve(null/undefined)。以前会把空响应当成「没有数据」或
+// 「删除成功」，弱网下会误触发默认作息写入、空课表等错误行为，必须显式报错。
+const UNKNOWN_RESPONSE_ERROR = {
+    code: 'UNKNOWN_RESPONSE',
+    message: '云服务返回异常，请稍后重试',
+};
+
+// 把调用方传入的等值过滤条件叠加到查询构造器上。
+// 只允许白名单列名，防止外部拼进任意查询参数。
+function applyFilters(query, filters, allowedColumns) {
+    let next = query;
+    if (!filters || typeof filters !== 'object') return next;
+    for (const key of Object.keys(filters)) {
+        const value = filters[key];
+        if (value === undefined || allowedColumns.indexOf(key) < 0) continue;
+        if (typeof next.eq !== 'function') continue;
+        next = next.eq(key, value);
+    }
+    return next;
+}
+
 function identity(value) {
     return value;
 }
@@ -83,16 +104,23 @@ function createTableAccess(cloud, options) {
     const from = () => cloud.database.from(table);
 
     return {
-        list() {
+        // filters 可传等值条件（如 { role: 'teacher', deleted: false }），在服务端收窄结果：
+        // 既减少传输，也避免把其它身份 / 归属的数据下发到客户端再过滤。
+        list(filters, options) {
             return safely(async () => {
                 let query = from().select(selectedColumns);
+                query = applyFilters(query, filters, columns);
+                if (options && Number.isFinite(Number(options.limit)) && typeof query.limit === 'function') {
+                    query = query.limit(Math.max(1, Number(options.limit)));
+                }
                 if (orderBy && typeof orderBy.column === 'string' && orderBy.column.trim() !== '') {
                     query = query.order(orderBy.column, { ascending: orderBy.ascending !== false });
                 }
                 const result = await query;
+                if (!result) return { data: [], error: UNKNOWN_RESPONSE_ERROR };
                 return {
-                    data: asRows(result && result.data).map(fromRow),
-                    error: result ? result.error : null,
+                    data: asRows(result.data).map(fromRow),
+                    error: result.error || null,
                 };
             });
         },
@@ -118,7 +146,9 @@ function createTableAccess(cloud, options) {
             });
         },
 
-        update(id, patch) {
+        // guard 是「归属校验条件」，叠加在 id 之后：只要记录的角色/归属/删除态与
+        // 调用方预期不符就 0 行命中，避免切身份后在途请求改写到别的归属上。
+        update(id, patch, guard, expectedVersion) {
             if (invalidId(id)) {
                 return Promise.resolve({ data: null, error: INVALID_ID_ERROR });
             }
@@ -127,38 +157,43 @@ function createTableAccess(cloud, options) {
                 if (!hasWritableFields(row)) {
                     return { data: null, error: INVALID_PAYLOAD_ERROR };
                 }
-                const result = await from()
-                    .update(row)
-                    .eq('id', id)
-                    .select(selectedColumns);
-                const rows = asRows(result && result.data);
+                let query = from().update(row).eq('id', id);
+                query = applyFilters(query, guard, columns);
+                if (expectedVersion && typeof query.eq === 'function') {
+                    query = query.eq('updated_at', expectedVersion);
+                }
+                const result = await query.select(selectedColumns);
+                if (!result) return { data: null, error: UNKNOWN_RESPONSE_ERROR };
+                const rows = asRows(result.data);
+                if (result.error) return { data: null, error: result.error };
                 if (rows.length === 0) {
+                    if (expectedVersion) {
+                        return {
+                            data: null,
+                            error: { code: 'WRITE_CONFLICT', message: '这条课程刚在另一台设备修改过，请刷新后重试' },
+                        };
+                    }
                     return { data: null, error: NOT_FOUND_OR_FORBIDDEN_ERROR };
                 }
-                return {
-                    data: fromRow(rows[0]),
-                    error: result ? result.error : null,
-                };
+                return { data: fromRow(rows[0]), error: null };
             });
         },
 
-        remove(id) {
+        remove(id, guard) {
             if (invalidId(id)) {
                 return Promise.resolve({ data: null, error: INVALID_ID_ERROR });
             }
             return safely(async () => {
-                const result = await from()
-                    .delete()
-                    .eq('id', id)
-                    .select(selectedColumns);
-                const rows = asRows(result && result.data);
+                let query = from().delete().eq('id', id);
+                query = applyFilters(query, guard, columns);
+                const result = await query.select(selectedColumns);
+                if (!result) return { data: null, error: UNKNOWN_RESPONSE_ERROR };
+                const rows = asRows(result.data);
+                if (result.error) return { data: null, error: result.error };
                 if (rows.length === 0) {
                     return { data: null, error: NOT_FOUND_OR_FORBIDDEN_ERROR };
                 }
-                return {
-                    data: { removed: rows.length },
-                    error: result ? result.error : null,
-                };
+                return { data: { removed: rows.length }, error: null };
             });
         },
     };

@@ -2,7 +2,7 @@
 // 所有方法返回 { data, error }，不 reject；error 统一带可展示的 message。
 const { cloud } = require('./cloud');
 const { createTableAccess } = require('./workbuddy-data-access');
-const { DEFAULT_PERIODS, defaultTermStart, sortCourses, normalizePeriods, dedupeCourses } = require('./schedule');
+const { DEFAULT_PERIODS, defaultTermStart, sortCourses, normalizePeriods, dedupeCourses, isSameCourseSlot } = require('./schedule');
 const { NOTE_MAX_LENGTH } = require('./config');
 const scopes = require('./scopes');
 
@@ -25,6 +25,19 @@ function ok(data) {
 
 function fail(error) {
     return { data: null, error: error || { code: 'UNKNOWN', message: '操作失败，请重试' } };
+}
+
+// 把归属校验条件叠加到 SDK 查询构造器上（只接受已知的课程列）。
+function applyGuard(query, guard) {
+    const allowed = ['role', 'scope_key', 'deleted'];
+    if (!guard || typeof query.eq !== 'function') return query;
+    let next = query;
+    for (const key of Object.keys(guard)) {
+        if (allowed.indexOf(key) >= 0 && guard[key] !== undefined) {
+            next = next.eq(key, guard[key]);
+        }
+    }
+    return next;
 }
 
 function int(value, min, max, fallback) {
@@ -61,6 +74,7 @@ function courseToRow(course) {
     if (c.scope_key !== undefined) row.scope_key = text(c.scope_key, '', 40);
     if (c.deleted !== undefined) row.deleted = Boolean(c.deleted);
     if (c.deleted_at !== undefined) row.deleted_at = c.deleted_at || null;
+    if (c.updated_at !== undefined) row.updated_at = text(c.updated_at, '', 40);
     return row;
 }
 
@@ -183,9 +197,16 @@ function settingsToRow(patch) {
 
 async function getSettings() {
     try {
-        const result = await cloud.database.from('app_settings').select('*').maybeSingle();
+        // 不用 maybeSingle()：多设备并发首写可能产生多行，maybeSingle 会直接抛错，
+        // 导致设置永久无法读写。取最早一行，既稳定又可自愈。
+        const result = await cloud.database.from('app_settings').select('*')
+            .order('created_at', { ascending: true }).limit(2);
+        if (!result) {
+            return fail({ code: 'UNKNOWN_RESPONSE', message: '云服务返回异常，请稍后重试' });
+        }
         if (result.error) return fail(result.error);
-        return ok(result.data ? settingsFromRow(result.data) : null);
+        const rows = Array.isArray(result.data) ? result.data : [];
+        return ok(rows.length > 0 ? settingsFromRow(rows[0]) : null);
     } catch (error) {
         return fail(clientError(error));
     }
@@ -202,7 +223,11 @@ function saveSettings(patch) {
     return result;
 }
 
-async function saveSettingsOnce(patch) {
+// 乐观锁冲突重试次数：另一台设备刚改过时，用最新行重放本次 patch。
+const SETTINGS_RETRY_LIMIT = 2;
+
+async function saveSettingsOnce(patch, attempt) {
+    const round = Number(attempt) || 0;
     try {
         const current = await getSettings();
         if (current.error) return current;
@@ -210,23 +235,32 @@ async function saveSettingsOnce(patch) {
         if (Object.keys(row).length === 0) return current;
         row.updated_at = new Date().toISOString();
         if (current.data && current.data.id) {
+            // updated_at 作为版本条件：0 行命中说明另一台设备已改过这一行，
+            // 不能静默 last-write-wins，重读后重试。
             const result = await cloud.database
                 .from('app_settings')
                 .update(row)
                 .eq('id', current.data.id)
+                .eq('updated_at', current.data.updated_at)
                 .select();
-            if (result.error) return fail(result.error);
-            if (!result.data || result.data.length === 0) {
-                return fail({ code: 'NOT_FOUND_OR_FORBIDDEN', message: '没有保存成功，请重新登录后重试' });
+            if (result && result.error) return fail(result.error);
+            if (result && result.data && result.data.length > 0) {
+                return ok(settingsFromRow(result.data[0]));
             }
-            return ok(settingsFromRow(result.data[0]));
+            if (round < SETTINGS_RETRY_LIMIT) return saveSettingsOnce(patch, round + 1);
+            return fail({
+                code: 'WRITE_CONFLICT',
+                message: '设置已在另一台设备更新，请重新打开本页后再试',
+            });
         }
         const result = await cloud.database.from('app_settings').insert(row).select();
-        if (result.error) return fail(result.error);
-        if (!result.data || result.data.length === 0) {
-            return fail({ code: 'WRITE_BLOCKED', message: '没有保存成功，请检查登录状态' });
+        if (result && result.error) return fail(result.error);
+        if (result && result.data && result.data.length > 0) {
+            return ok(settingsFromRow(result.data[0]));
         }
-        return ok(settingsFromRow(result.data[0]));
+        // 首写冲突（另一台设备刚插入）：重读后会走 update 分支，不再产生第二行。
+        if (round < SETTINGS_RETRY_LIMIT) return saveSettingsOnce(patch, round + 1);
+        return fail({ code: 'WRITE_BLOCKED', message: '没有保存成功，请检查登录状态' });
     } catch (error) {
         return fail(clientError(error));
     }
@@ -283,11 +317,12 @@ function currentScope() {
 async function listCourses(role, options) {
     const wanted = ROLE_KEYS.indexOf(role) >= 0 ? role : currentRole();
     const active = options && options.scope ? options.scope : scopeForRole(wanted);
-    const result = await coursesAccess.list();
+    // 角色与删除态下推到云端查询：既避免拉取其它身份的数据，也减少传输量。
+    // 归属（scope_key）不能下推——老数据 scope_key='' 要认领给第一个孩子/班级，
+    // 老师在「全部班级」下要看全部归属，这两条只能由 belongsTo 在客户端判断。
+    const result = await coursesAccess.list({ role: wanted, deleted: false });
     if (result.error) return result;
-    const visible = (result.data || []).filter(item => (
-        !item.deleted && item.role === wanted && scopes.belongsTo(item, active)
-    ));
+    const visible = (result.data || []).filter(item => scopes.belongsTo(item, active));
     return ok(sortCourses(visible));
 }
 
@@ -295,10 +330,18 @@ async function listCourses(role, options) {
 // 误删后无论当前在看哪个孩子，都能找回，恢复后课程仍保留原归属。
 async function listDeletedCourses(role) {
     const wanted = ROLE_KEYS.indexOf(role) >= 0 ? role : currentRole();
-    const result = await coursesAccess.list();
+    const result = await coursesAccess.list({ role: wanted, deleted: true });
     if (result.error) return result;
-    const deleted = (result.data || []).filter(item => item.deleted && item.role === wanted);
-    return ok(sortCourses(deleted));
+    return ok(sortCourses(result.data || []));
+}
+
+// 写入归属校验：只能改当前身份、当前归属下、处于预期删除态的记录。
+// 「全部班级」是查看模式，编辑时以课程自带的 scope_key 为准，不能用第一个班级覆盖。
+function courseGuard(patch, expectDeleted) {
+    const guard = { role: currentRole(), deleted: expectDeleted === true };
+    const scopeKey = patch && patch.scope_key;
+    if (typeof scopeKey === 'string' && scopeKey !== '') guard.scope_key = scopeKey;
+    return guard;
 }
 
 function createCourse(payload) {
@@ -315,8 +358,25 @@ function createCourse(payload) {
     return coursesAccess.create(row);
 }
 
-function updateCourse(id, patch) {
-    return coursesAccess.update(id, patch);
+// 更新课程：带 updated_at 乐观锁，另一台设备刚改过时重读重试。
+// 先取当前行拿版本号（也用于归属校验），多一次读换取多端并发不静默覆盖。
+async function updateCourse(id, patch, attempt) {
+    const round = Number(attempt) || 0;
+    const guard = courseGuard(patch, false);
+    const current = await coursesAccess.list({ id: id });
+    let version = null;
+    if (!current.error && current.data.length === 1 && current.data[0]) {
+        version = current.data[0].updated_at || null;
+        // 用课程真实归属覆盖页面传来的 scope_key，避免「全部班级」视图下误判归属
+        if (version) guard.scope_key = current.data[0].scope_key || '';
+    }
+    // 写入新版本号，否则后续更新的版本条件永远匹配旧值，乐观锁形同虚设。
+    const nextPatch = Object.assign({}, patch, { updated_at: new Date().toISOString() });
+    const result = await coursesAccess.update(id, nextPatch, guard, version);
+    if (result.error && result.error.code === 'WRITE_CONFLICT' && round < 2) {
+        return updateCourse(id, patch, round + 1);
+    }
+    return result;
 }
 
 // 删除改为软删除：课程进入「已删除的课程」，可随时恢复，避免误删后重新录入。
@@ -324,7 +384,7 @@ function removeCourse(id) {
     return coursesAccess.update(id, {
         deleted: true,
         deleted_at: new Date().toISOString(),
-    });
+    }, courseGuard(null, false));
 }
 
 // 批量勾选删除：一次请求软删除多条，仍然走 RLS，只影响当前用户自己的课程。
@@ -339,6 +399,8 @@ async function removeCourses(ids) {
     if (list.length === 0) return ok(0);
     try {
         const stamp = new Date().toISOString();
+        // 带上当前身份与未删除态：切身份后在途的批量删除不会误伤别的角色 / 归属
+        const guard = courseGuard(null, false);
         const builder = cloud.database.from('courses').update({
             deleted: true,
             deleted_at: stamp,
@@ -348,13 +410,13 @@ async function removeCourses(ids) {
             // 兼容不支持 in 过滤的旧版 SDK：逐条软删除，行为一致
             let count = 0;
             for (let i = 0; i < list.length; i += 1) {
-                const one = await coursesAccess.update(list[i], { deleted: true, deleted_at: stamp });
+                const one = await coursesAccess.update(list[i], { deleted: true, deleted_at: stamp }, guard);
                 if (one.error) return one;
                 count += 1;
             }
             return ok(count);
         }
-        const result = await builder.in('id', list).select('id');
+        const result = await applyGuard(builder.in('id', list), guard).select('id');
         if (result.error) return fail(result.error);
         return ok((result.data || []).length);
     } catch (error) {
@@ -376,27 +438,62 @@ async function removeCoursesByScope(role, scopeKey, includeLegacy) {
         if (typeof builder.in === 'function') {
             const result = await builder.in('scope_key', keys).select('id');
             if (result.error) return fail(result.error);
-            return ok((result.data || []).length);
+            // 把 stamp 与 keys 随结果返回，供调用方在归属写入失败时精确回滚
+            return ok({ count: (result.data || []).length, stamp: stamp, keys: keys });
         }
         // 旧版 SDK 没有 in 过滤：拉回本用户课程后逐条软删除
-        const all = await coursesAccess.list();
+        const all = await coursesAccess.list({ role: role, deleted: false });
         if (all.error) return all;
         const ids = (all.data || [])
-            .filter(item => item.role === role && !item.deleted
-                && keys.indexOf(String(item.scope_key || '')) >= 0)
+            .filter(item => keys.indexOf(String(item.scope_key || '')) >= 0)
             .map(item => item.id);
-        return removeCourses(ids);
+        const changed = await removeCourses(ids);
+        if (changed.error) return changed;
+        return ok({ count: changed.data || 0, stamp: stamp, keys: keys });
+    } catch (error) {
+        return fail(clientError(error));
+    }
+}
+
+// 删除归属的补偿动作：只恢复带有指定 stamp 的课程，避免误恢复用户之后又删的课。
+async function restoreCoursesByScope(role, stamp, keys) {
+    if (!stamp || !Array.isArray(keys) || keys.length === 0) return ok(0);
+    try {
+        const builder = cloud.database.from('courses')
+            .update({ deleted: false, deleted_at: null, updated_at: new Date().toISOString() })
+            .eq('role', role)
+            .eq('deleted', true)
+            .eq('deleted_at', stamp);
+        if (typeof builder.in !== 'function') {
+            const all = await coursesAccess.list({ role: role, deleted: true });
+            if (all.error) return all;
+            const ids = (all.data || [])
+                .filter(item => item.deleted_at === stamp && keys.indexOf(String(item.scope_key || '')) >= 0)
+                .map(item => item.id);
+            let count = 0;
+            for (let i = 0; i < ids.length; i += 1) {
+                const one = await coursesAccess.update(ids[i], { deleted: false, deleted_at: null }, courseGuard(null, true));
+                if (one.error) return one;
+                count += 1;
+            }
+            return ok(count);
+        }
+        const result = await builder.in('scope_key', keys).select('id');
+        if (result.error) return fail(result.error);
+        return ok((result.data || []).length);
     } catch (error) {
         return fail(clientError(error));
     }
 }
 
 function restoreCourse(id) {
-    return coursesAccess.update(id, { deleted: false, deleted_at: null });
+    // 从回收站恢复：只校验当前身份，不校验归属——误删后无论当前在看哪个
+    // 孩子 / 班级都要能找回，恢复后仍保留课程原归属。
+    return coursesAccess.update(id, { deleted: false, deleted_at: null }, courseGuard(null, true));
 }
 
 function purgeCourse(id) {
-    return coursesAccess.remove(id);
+    return coursesAccess.remove(id, courseGuard(null, true));
 }
 
 async function createCoursesBatch(list) {
@@ -417,9 +514,24 @@ async function createCoursesBatch(list) {
         if (rows.length === 0) {
             return fail({ code: 'INVALID_PAYLOAD', message: '没有可导入的课程' });
         }
+
+        // 幂等兜底：写入前按当前身份 + 未删除课程再核对一次。
+        // 页面层虽然查过一遍，但请求超时后重试时页面那次查询已经过期；
+        // 这里用服务端真实数据过滤，避免同一批课被整批写入两次。
+        // 只跟相同归属比对：不同班级同一时间上同一门课是两节真实的课。
+        const existing = await coursesAccess.list({ role: role, deleted: false });
+        if (existing.error) return existing;
+        const fresh = rows.filter(row => !existing.data.some(old => (
+            String(old.scope_key || '') === String(row.scope_key || '')
+            && isSameCourseSlot(old, row)
+        )));
+        if (fresh.length === 0) {
+            return ok([]);
+        }
+
         const result = await cloud.database
             .from('courses')
-            .insert(rows)
+            .insert(fresh)
             .select(COURSE_COLUMNS.join(','));
         if (result.error) return fail(result.error);
         if (!result.data || result.data.length === 0) {
@@ -429,6 +541,14 @@ async function createCoursesBatch(list) {
     } catch (error) {
         return fail(clientError(error));
     }
+}
+
+// 纯读：只返回当前节次，查不到就如实返回空列表，不做任何写入。
+// replacePeriods 回读必须用这个函数——否则「删空节次」会被回读悄悄重建默认 10 节。
+async function listPeriodsRaw() {
+    const result = await periodsAccess.list();
+    if (result.error) return result;
+    return ok(normalizePeriods(result.data || []));
 }
 
 async function listPeriods() {
@@ -463,20 +583,22 @@ function idOf(value) {
 // 保存作息时把这些课程统一收敛到最后一节的标准时间，保证课表与作息一致。
 async function clampCoursePeriods(periods) {
     const maxNo = (periods || []).length;
-    if (maxNo < 1) return;
+    if (maxNo < 1) return ok(0);
     let result;
     try {
-        result = await coursesAccess.list();
+        result = await coursesAccess.list({ deleted: false });
     } catch (error) {
-        return;
+        return fail(clientError(error));
     }
-    if (!result || result.error) return;
+    if (!result) return fail({ code: 'UNKNOWN_RESPONSE', message: '云服务返回异常，请稍后重试' });
+    if (result.error) return fail(result.error);
     const last = periods[maxNo - 1];
+    // 收敛作息是全局动作，要覆盖所有身份 / 归属的越界课程，不能按当前身份过滤。
     const ids = (result.data || [])
-        .filter(item => !item.deleted && Number(item.period_no) > maxNo)
+        .filter(item => Number(item.period_no) > maxNo)
         .map(item => idOf(item.id))
         .filter(id => id !== null);
-    if (ids.length === 0) return;
+    if (ids.length === 0) return ok(0);
     const patch = {
         period_no: maxNo,
         start_time: last.start_time,
@@ -485,14 +607,19 @@ async function clampCoursePeriods(periods) {
     try {
         const builder = cloud.database.from('courses').update(patch);
         if (typeof builder.in === 'function') {
-            await builder.in('id', ids).select('id');
-        } else {
-            for (let i = 0; i < ids.length; i += 1) {
-                await coursesAccess.update(ids[i], patch);
-            }
+            const updated = await builder.in('id', ids).select('id');
+            if (updated && updated.error) return fail(updated.error);
+            return ok((updated && updated.data || []).length);
         }
+        let count = 0;
+        for (let i = 0; i < ids.length; i += 1) {
+            const one = await coursesAccess.update(ids[i], patch);
+            if (one.error) return one;
+            count += 1;
+        }
+        return ok(count);
     } catch (error) {
-        // 课程收敛属于补偿动作，失败不影响作息本身已经保存成功
+        return fail(clientError(error));
     }
 }
 
@@ -543,8 +670,12 @@ async function replacePeriodsOnce(list) {
             if (deleted.error) errors.push(deleted.error);
         }
         // 不中途 return：尽量把整套作息写完再如实报错，避免留下半套数据
-        const saved = await listPeriods();
-        if (!saved.error) await clampCoursePeriods(saved.data || []);
+        // 回读必须用纯读版本：删空节次时不能悄悄重建默认作息。
+        const saved = await listPeriodsRaw();
+        if (!saved.error) {
+            const clamped = await clampCoursePeriods(saved.data || []);
+            if (clamped && clamped.error) errors.push(clamped.error);
+        }
         if (errors.length > 0) {
             return fail({
                 code: 'PARTIAL_SAVE',
@@ -580,6 +711,17 @@ async function listImports(limit) {
 }
 
 // 把导入的原始文件存到当前用户自己的云存储目录，供日后追溯。
+// 用内容哈希做确定性文件名 + upsert：同一文件重试会覆盖同一对象，不会堆积副本。
+function hashBuffer(buffer) {
+    let h = 2166136261;
+    const bytes = buffer && buffer.length ? buffer : [];
+    for (let i = 0; i < bytes.length; i += 1) {
+        h ^= bytes[i];
+        h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+}
+
 async function uploadImportFile(tempPath, extension, contentType, session) {
     try {
         if (!session || !session.user || !session.user.id) {
@@ -587,10 +729,12 @@ async function uploadImportFile(tempPath, extension, contentType, session) {
         }
         const fs = wx.getFileSystemManager();
         const buffer = fs.readFileSync(tempPath);
-        const stamp = Date.now() + '-' + Math.floor(Math.random() * 100000);
         const safeExt = /^[a-z0-9]{1,8}$/i.test(extension) ? extension : 'bin';
-        const path = cloud.storage.userPath(session.user.id, 'imports/' + stamp + '.' + safeExt);
-        const result = await cloud.storage.upload(path, buffer, { contentType: contentType, upsert: false });
+        const path = cloud.storage.userPath(
+            session.user.id,
+            'imports/' + hashBuffer(buffer) + '.' + safeExt,
+        );
+        const result = await cloud.storage.upload(path, buffer, { contentType: contentType, upsert: true });
         if (result.error) return fail(result.error);
         return ok(path);
     } catch (error) {
@@ -615,10 +759,12 @@ module.exports = {
     removeCourse,
     removeCourses,
     removeCoursesByScope,
+    restoreCoursesByScope,
     restoreCourse,
     purgeCourse,
     createCoursesBatch,
     listPeriods,
+    listPeriodsRaw,
     replacePeriods,
     createImport,
     listImports,

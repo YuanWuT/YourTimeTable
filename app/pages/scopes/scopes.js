@@ -222,10 +222,25 @@ Page({
             wx.showToast({ title: removed.error.message || '删除失败', icon: 'none' });
             return;
         }
-        this.setData({ saving: false });
         const list = this.scope.list.filter(entry => entry.id !== id);
         const saved = await this.persist(list);
-        if (saved) wx.showToast({ title: '已删除，课程可在回收站恢复', icon: 'none', duration: 2400 });
+        if (!saved) {
+            // 归属没删掉，但课程已被软删：按 stamp 精确回滚，避免出现「提示失败却已丢课表」
+            const rollback = await store.restoreCoursesByScope(this.scope.role, removed.data.stamp, removed.data.keys);
+            this.setData({ saving: false });
+            if (rollback.error) {
+                wx.showModal({
+                    title: '删除未完成',
+                    content: '归属还在，但部分课程暂时移到了回收站且自动恢复失败，请在回收站手动恢复。',
+                    showCancel: false,
+                });
+            } else {
+                wx.showToast({ title: '保存失败，课程已恢复', icon: 'none', duration: 2400 });
+            }
+            return;
+        }
+        this.setData({ saving: false });
+        wx.showToast({ title: '已删除，课程可在回收站恢复', icon: 'none', duration: 2400 });
     },
 
     goRole() {

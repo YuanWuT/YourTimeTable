@@ -17,6 +17,11 @@ Thumbs.db
 *.tmp
 .tmp/
 
+# 隐私：云数据库备份 / 导出可能含真实 openid、姓名等个人信息，禁止入库。
+# 备份只放本地或私有存储，需要恢复时从私有位置取，不随 Git 同步。
+.workbuddy/backup/
+*.sql
+
 # 说明：app/node_modules 与 app/miniprogram_npm 均有意入库（合计约 1.8 MB 云 SDK）。
 # 目的是另一台电脑 clone / pull 后开箱即用，SDK 版本与本机完全一致，无需 npm install / 联网。
 # package-lock.json 同样入库，作为依赖版本的唯一权威记录。

@@ -30,9 +30,13 @@ git update-index --skip-worktree .wbapp_4PAcxfFnvI1BM8NLK5FI9m.genie
 
 ```powershell
 git add -A
+# 提交前先看一眼暂存区，确保没有备份 / 导出等敏感文件
+git status --short
 git commit -m "说明这次改了什么"
 git push
 ```
+
+> **不要提交任何云数据库备份 / 导出文件**（如 `.sql`）。里面可能含真实 openid、姓名、班级等个人信息；仓库是公开的，一旦 push 出去无法撤回。备份只放本地私有目录，`.gitignore` 已排除 `*.sql` 和 `.workbuddy/backup/`，但仍需在 `git status --short` 时确认一遍。
 
 **家里开机后**：
 
