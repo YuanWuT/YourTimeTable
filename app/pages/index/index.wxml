@@ -48,7 +48,9 @@
                                 <text class="scope-chip-name">{{scopeChipText}}</text>
                                 <text class="scope-chip-caret">▾</text>
                             </view>
-                            <view class="scope-manage-chip" bindtap="goScopesAdd">
+                            <!-- 还没添加孩子 / 班级时，左侧「＋添加」按钮已能进添加表单，
+                                 这里再显示「管理」是重复入口，先隐藏；添加后自动恢复 -->
+                            <view wx:if="{{!scopeEmpty}}" class="scope-manage-chip" bindtap="goScopesAdd">
                                 <text class="scope-manage-plus">＋</text>
                                 <text>{{scopeManageLabel}}</text>
                             </view>
