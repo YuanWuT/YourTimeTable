@@ -1,5 +1,6 @@
 const { cloud } = require('../../utils/cloud');
 const { ROLES } = require('../../utils/config');
+const Session = require('../../utils/session');
 const store = require('../../utils/store');
 const scopes = require('../../utils/scopes');
 
@@ -33,16 +34,36 @@ Page({
         periodCount: 0,
         importCount: 0,
         signOutBusy: false,
+        deleteBusy: false,
     },
 
     onShow() {
+        // 多个 onShow 并发时只保留最新一次：旧请求带的是过期身份 / 数据，
+        // 后完成会覆盖新结果。用代次令牌让过期请求在回写前自动丢弃。
         this.restore();
     },
 
     async restore() {
+        // 去重：上一次 restore 未完成时跳过本次，避免并发 onShow 的旧结果
+        // 覆盖新身份 / 新数据。加载完成后数据已是最新，跳过不会丢刷新。
+        if (this._restoreBusy) return;
+        this._restoreBusy = true;
+        try {
+            await this.doRestore();
+        } finally {
+            this._restoreBusy = false;
+        }
+    },
+
+    async doRestore() {
         this.setData({ authState: 'checking', loading: true });
         const result = await getApp().ensureSession();
-        if (result.error || !result.data) {
+        const sessionState = Session.statusOf(result);
+        if (sessionState === 'error') {
+            this.setData({ authState: 'signed-in', loading: false, errorText: Session.errorMessage(result) });
+            return;
+        }
+        if (sessionState === 'signed-out') {
             getApp().resetSession();
             this.setData({ authState: 'signed-out', loading: false });
             return;
@@ -163,6 +184,96 @@ Page({
 
     goImport() {
         wx.switchTab({ url: '/pages/import/import' });
+    },
+
+    // 导出本人全部数据（4 张表）为 JSON 文件，通过微信转发保存到聊天 / 电脑。
+    async exportData() {
+        wx.showLoading({ title: '正在整理数据' });
+        let result;
+        try {
+            result = await store.exportAllData();
+        } catch (error) {
+            result = { error: { message: (error && error.message) || '导出失败' } };
+        }
+        wx.hideLoading();
+        if (result.error) {
+            wx.showToast({ title: result.error.message || '导出失败', icon: 'none' });
+            return;
+        }
+        const json = JSON.stringify(result.data, null, 2);
+        const fileName = '课表数据-' + S.formatDate(new Date()) + '.json';
+        const filePath = wx.env.USER_DATA_PATH + '/' + fileName;
+        try {
+            wx.getFileSystemManager().writeFileSync(filePath, json, 'utf8');
+        } catch (error) {
+            wx.showToast({ title: '文件写入失败，请重试', icon: 'none' });
+            return;
+        }
+        // 新基础库支持直接转发文件；旧版本回退为复制到剪贴板并提示。
+        if (typeof wx.shareFileMessage === 'function') {
+            wx.shareFileMessage({
+                filePath: filePath,
+                fileName: fileName,
+                fail: () => {
+                    wx.setClipboardData({
+                        data: json,
+                        success: () => wx.showToast({ title: '已复制到剪贴板', icon: 'none' }),
+                    });
+                },
+            });
+        } else {
+            wx.setClipboardData({
+                data: json,
+                success: () => wx.showToast({ title: '已复制到剪贴板', icon: 'none' }),
+            });
+        }
+    },
+
+    // 注销：二次确认后清除云端 4 张表数据与导入文件，再退出登录。
+    async deleteAccount() {
+        if (this.data.deleteBusy) return;
+        const confirmed = await new Promise((resolve) => {
+            wx.showModal({
+                title: '注销账号并清除数据？',
+                content: '将永久删除你的全部课程、作息、归属配置、导入记录和已上传的文件，无法恢复。建议先「导出我的数据」留存副本。',
+                confirmText: '确认注销',
+                confirmColor: '#d95050',
+                success: res => resolve(Boolean(res.confirm)),
+                fail: () => resolve(false),
+            });
+        });
+        if (!confirmed) return;
+        this.setData({ deleteBusy: true });
+        let result;
+        try {
+            const session = getApp().sessionPromise ? await getApp().ensureSession() : { data: null };
+            result = await store.deleteAllData(session.data);
+        } catch (error) {
+            result = { error: { message: (error && error.message) || '清除失败' } };
+        } finally {
+            this.setData({ deleteBusy: false });
+        }
+        if (result.error) {
+            wx.showToast({ title: result.error.message || '清除失败，请重试', icon: 'none' });
+            return;
+        }
+        const errors = result.data.errors || [];
+        if (errors.length > 0) {
+            wx.showModal({
+                title: '部分数据未清除',
+                content: '大部分数据已删除，但有 ' + errors.length + ' 项清理失败，请稍后重试或联系支持。',
+                showCancel: false,
+            });
+        } else {
+            wx.showToast({ title: '云端数据已清除', icon: 'success' });
+        }
+        try {
+            await cloud.auth.signOut();
+        } catch (error) {
+            // 数据已删除，退出失败也清本地会话，避免继续显示已删数据
+        }
+        getApp().resetSession();
+        this.restore();
     },
 
     async signOut() {

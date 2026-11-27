@@ -217,7 +217,19 @@ async function getSettings() {
 let settingsWriteQueue = Promise.resolve();
 
 function saveSettings(patch) {
-    const run = () => saveSettingsOnce(patch);
+    const run = async () => {
+        const result = await saveSettingsOnce(patch);
+        // 写入成功后统一刷新全局身份，让 currentRole/scopeForRole 立即看到新值。
+        // 页面里的手动赋值因此只是冗余兜底，不再遗漏。
+        if (!result.error && result.data) {
+            try {
+                getApp().globalData.settings = result.data;
+            } catch (error) {
+                // 单元测试环境没有 getApp
+            }
+        }
+        return result;
+    };
     const result = settingsWriteQueue.then(run, run);
     settingsWriteQueue = result.catch(() => null);
     return result;
@@ -722,6 +734,82 @@ function hashBuffer(buffer) {
     return (h >>> 0).toString(36);
 }
 
+// 导出当前用户的全部数据（4 张表）。RLS 保证只返回本人记录。
+async function exportAllData() {
+    try {
+        const [settings, courses, periods, imports] = await Promise.all([
+            getSettings(),
+            coursesAccess.list({ deleted: false }),
+            periodsAccess.list(),
+            listImports(200),
+        ]);
+        const problem = [settings, courses, periods, imports].find(item => item && item.error);
+        if (problem) return fail(problem.error);
+        return ok({
+            exported_at: new Date().toISOString(),
+            app: '你的课程表',
+            settings: settings.data || null,
+            courses: courses.data || [],
+            periods: periods.data || [],
+            imports: imports.data || [],
+        });
+    } catch (error) {
+        return fail(clientError(error));
+    }
+}
+
+// 删除全部业务数据，供「注销账号」使用。逐表删除，返回各表删除数量与错误。
+// 注意：删除后不可恢复，调用方必须先做二次确认。
+async function deleteAllData(session) {
+    try {
+        const tables = ['courses', 'periods', 'imports', 'app_settings'];
+        const counts = {};
+        const errors = [];
+        for (let t = 0; t < tables.length; t += 1) {
+            const table = tables[t];
+            let removed = 0;
+            // 分批删除，避免单次请求过大；每批最多 200 条。
+            for (let batch = 0; batch < 50; batch += 1) {
+                const listed = await cloud.database.from(table).select('id').limit(200);
+                if (listed && listed.error) { errors.push(listed.error); break; }
+                const ids = ((listed && listed.data) || []).map(row => row.id);
+                if (ids.length === 0) break;
+                const deleted = await cloud.database.from(table).delete().in('id', ids).select('id');
+                if (!deleted || deleted.error) {
+                    errors.push((deleted && deleted.error) || { message: '云服务返回异常，请稍后重试' });
+                    break;
+                }
+                removed += (deleted.data || []).length;
+                if ((deleted.data || []).length < ids.length) break;
+            }
+            counts[table] = removed;
+        }
+        // 清理该用户的导入文件（云存储私有目录）。list/remove 失败不阻断数据库删除，
+        // 但要如实回报，便于用户知晓残留。
+        let filesRemoved = 0;
+        if (session && session.user && session.user.id && cloud.storage && typeof cloud.storage.list === 'function') {
+            try {
+                const prefix = cloud.storage.userPath(session.user.id, 'imports/');
+                const listed = await cloud.storage.list(prefix);
+                const paths = ((listed && listed.data) || []).map(file => file.path).filter(Boolean);
+                if (paths.length > 0 && typeof cloud.storage.remove === 'function') {
+                    const removed = await cloud.storage.remove(paths);
+                    if (!removed || removed.error) {
+                        errors.push((removed && removed.error) || { message: '文件清理异常' });
+                    } else {
+                        filesRemoved = (removed.data || []).length;
+                    }
+                }
+            } catch (error) {
+                errors.push(clientError(error));
+            }
+        }
+        return ok({ counts: counts, filesRemoved: filesRemoved, errors: errors });
+    } catch (error) {
+        return fail(clientError(error));
+    }
+}
+
 async function uploadImportFile(tempPath, extension, contentType, session) {
     try {
         if (!session || !session.user || !session.user.id) {
@@ -769,4 +857,6 @@ module.exports = {
     createImport,
     listImports,
     uploadImportFile,
+    exportAllData,
+    deleteAllData,
 };

@@ -24,7 +24,15 @@ App({
             this.sessionPromise = pending.catch((error) => {
                 this.sessionPromise = null;
                 this.sessionAt = 0;
-                return { data: null, error: { message: (error && error.message) || '登录状态获取失败，请重试' } };
+                // 带 code 区分「会话获取失败」与「未登录」：页面不能把网络异常
+                // 当成未登录而反复引导用户去点登录，否则弱网下永远进不去。
+                return {
+                    data: null,
+                    error: {
+                        code: 'SESSION_FETCH_FAILED',
+                        message: (error && error.message) || '登录状态获取失败，请重试',
+                    },
+                };
             });
             this.sessionAt = Date.now();
         }

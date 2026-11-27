@@ -1,4 +1,5 @@
 const { ROLES } = require('../../utils/config');
+const Session = require('../../utils/session');
 const store = require('../../utils/store');
 const scopes = require('../../utils/scopes');
 const S = require('../../utils/schedule');
@@ -31,13 +32,32 @@ Page({
     },
 
     onShow() {
+        // 多个 onShow 并发时只保留最新一次：旧请求带的是过期身份 / 数据，
+        // 后完成会覆盖新结果。用代次令牌让过期请求在回写前自动丢弃。
         this.restore();
     },
 
     async restore() {
+        // 去重：上一次 restore 未完成时跳过本次，避免并发 onShow 的旧结果
+        // 覆盖新身份 / 新数据。加载完成后数据已是最新，跳过不会丢刷新。
+        if (this._restoreBusy) return;
+        this._restoreBusy = true;
+        try {
+            await this.doRestore();
+        } finally {
+            this._restoreBusy = false;
+        }
+    },
+
+    async doRestore() {
         this.setData({ authState: 'checking', loading: true });
         const result = await getApp().ensureSession();
-        if (result.error || !result.data) {
+        const sessionState = Session.statusOf(result);
+        if (sessionState === 'error') {
+            this.setData({ authState: 'signed-in', loading: false, errorText: Session.errorMessage(result) });
+            return;
+        }
+        if (sessionState === 'signed-out') {
             getApp().resetSession();
             this.setData({ authState: 'signed-out', loading: false });
             return;

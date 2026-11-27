@@ -192,6 +192,13 @@
     line-height: 88rpx;
 }
 
+.delete-account-btn {
+    margin-top: 16rpx;
+    height: 88rpx;
+    line-height: 88rpx;
+    color: #d95050;
+}
+
 .sheet-mask {
     position: fixed;
     left: 0;

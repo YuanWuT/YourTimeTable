@@ -36,6 +36,18 @@ Page({
     },
 
     async restore() {
+        // 去重：上一次 restore 未完成时跳过本次，避免并发 onShow 的旧结果
+        // 覆盖新身份 / 新数据。加载完成后数据已是最新，跳过不会丢刷新。
+        if (this._restoreBusy) return;
+        this._restoreBusy = true;
+        try {
+            await this.doRestore();
+        } finally {
+            this._restoreBusy = false;
+        }
+    },
+
+    async doRestore() {
         this.setData({ authState: 'checking', loading: true, errorText: '' });
         const session = await getApp().ensureSession();
         if (session.error || !session.data) {

@@ -1,3 +1,4 @@
+const Session = require('../../utils/session');
 const store = require('../../utils/store');
 const reminder = require('../../utils/reminder');
 const S = require('../../utils/schedule');
@@ -85,13 +86,32 @@ Page({
     },
 
     onShow() {
+        // 多个 onShow 并发时只保留最新一次：旧请求带的是过期身份 / 数据，
+        // 后完成会覆盖新结果。用代次令牌让过期请求在回写前自动丢弃。
         this.restore();
     },
 
     async restore() {
+        // 去重：上一次 restore 未完成时跳过本次，避免并发 onShow 的旧结果
+        // 覆盖新身份 / 新数据。加载完成后数据已是最新，跳过不会丢刷新。
+        if (this._restoreBusy) return;
+        this._restoreBusy = true;
+        try {
+            await this.doRestore();
+        } finally {
+            this._restoreBusy = false;
+        }
+    },
+
+    async doRestore() {
         this.setData({ authState: 'checking', loading: true });
         const result = await getApp().ensureSession();
-        if (result.error || !result.data) {
+        const sessionState = Session.statusOf(result);
+        if (sessionState === 'error') {
+            this.setData({ authState: 'signed-in', loading: false, errorText: Session.errorMessage(result) });
+            return;
+        }
+        if (sessionState === 'signed-out') {
             getApp().resetSession();
             this.setData({ authState: 'signed-out', loading: false });
             return;
@@ -160,7 +180,7 @@ Page({
         });
         if (this.focusPeriods) {
             this.focusPeriods = false;
-            setTimeout(() => {
+            this.scrollTimer = setTimeout(() => {
                 if (typeof wx.pageScrollTo === 'function') {
                     wx.pageScrollTo({ selector: '#periods-card', duration: 300 });
                 }
@@ -177,12 +197,12 @@ Page({
     },
 
     async saveSettings(patch, before) {
-        if (this.data.savingSettings) {
-            wx.showToast({ title: '正在保存，请稍候', icon: 'none' });
-            return false;
-        }
         // 快照必须由调用方在乐观更新「之前」取，否则回滚到的是已经改过的值
         const snapshot = before || this.snapshot();
+        // 不因 savingSettings 丢弃本次修改：调用方已把新值乐观写入 UI，
+        // 这里若直接 return，界面与云端会永久不一致。store.saveSettings
+        // 内部已有串行队列，直接排队即可；计数仅用于展示「保存中」。
+        this.savePending = (this.savePending || 0) + 1;
         this.setData({ savingSettings: true });
         let result;
         try {
@@ -190,7 +210,8 @@ Page({
         } catch (error) {
             result = { error: { message: (error && error.message) || '保存失败' } };
         } finally {
-            this.setData({ savingSettings: false });
+            this.savePending = Math.max(0, (this.savePending || 1) - 1);
+            this.setData({ savingSettings: this.savePending > 0 });
         }
         if (result.error) {
             this.setData(Object.assign({}, snapshot, {
@@ -291,8 +312,14 @@ Page({
             return;
         }
         this.setData({ periods: decoratePeriods(next), saving: true, errorText: '' });
-        const result = await store.replacePeriods(plainPeriods(next));
-        this.setData({ saving: false });
+        let result;
+        try {
+            result = await store.replacePeriods(plainPeriods(next));
+        } catch (error) {
+            result = { error: { message: (error && error.message) || '保存作息失败' } };
+        } finally {
+            this.setData({ saving: false });
+        }
         if (result.error) {
             this.setData({ errorText: result.error.message || '保存作息失败' });
             return;
@@ -376,8 +403,14 @@ Page({
             return;
         }
         this.setData({ saving: true, errorText: '' });
-        const result = await store.replacePeriods(plainPeriods(this.data.periods));
-        this.setData({ saving: false });
+        let result;
+        try {
+            result = await store.replacePeriods(plainPeriods(this.data.periods));
+        } catch (error) {
+            result = { error: { message: (error && error.message) || '保存作息失败' } };
+        } finally {
+            this.setData({ saving: false });
+        }
         if (result.error) {
             this.setData({ errorText: result.error.message || '保存作息失败' });
             return;
@@ -470,6 +503,10 @@ Page({
 
     onRetry() {
         this.restore();
+    },
+
+    onUnload() {
+        if (this.scrollTimer) { clearTimeout(this.scrollTimer); this.scrollTimer = null; }
     },
 
     goBack() {

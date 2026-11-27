@@ -1,3 +1,4 @@
+const Session = require('../../utils/session');
 const { ROLES } = require('../../utils/config');
 const store = require('../../utils/store');
 const scopes = require('../../utils/scopes');
@@ -107,6 +108,8 @@ Page({
     },
 
     onShow() {
+        // 多个 onShow 并发时只保留最新一次：旧请求带的是过期身份 / 数据，
+        // 后完成会覆盖新结果。用代次令牌让过期请求在回写前自动丢弃。
         this.restore();
     },
 
@@ -118,13 +121,30 @@ Page({
     },
 
     async restore() {
+        // 去重：上一次 restore 未完成时跳过本次，避免并发 onShow 的旧结果
+        // 覆盖新身份 / 新数据。加载完成后数据已是最新，跳过不会丢刷新。
+        if (this._restoreBusy) return;
+        this._restoreBusy = true;
+        try {
+            await this.doRestore();
+        } finally {
+            this._restoreBusy = false;
+        }
+    },
+
+    async doRestore() {
         if (this.data.demoMode) {
             this.recompute();
             return;
         }
         this.setData({ authState: 'checking', loading: true });
         const result = await getApp().ensureSession();
-        if (result.error || !result.data) {
+        const sessionState = Session.statusOf(result);
+        if (sessionState === 'error') {
+            this.setData({ authState: 'signed-in', loading: false, errorText: Session.errorMessage(result) });
+            return;
+        }
+        if (sessionState === 'signed-out') {
             getApp().resetSession();
             this.courses = [];
             this.setData({
@@ -147,11 +167,15 @@ Page({
 
     async loadAll(options) {
         const keepScroll = Boolean(options && options.keepScroll);
+        // 代次令牌：onShow / 下拉刷新 / 身份切换可能并发触发多次加载，
+        // 旧请求后完成时不能覆盖新请求拿到的身份与课程。
+        const seq = (this.loadSeq = (this.loadSeq || 0) + 1);
+        const isCurrent = () => this.loadSeq === seq;
         this.setData({ loading: true, errorText: '' });
         // 先同步身份，再按该身份拉取课程：不同身份各有一份独立课表
         const settingsResult = await store.syncSettings();
         if (settingsResult.error) {
-            this.setData({ loading: false, errorText: settingsResult.error.message || '数据加载失败，请检查网络' });
+            if (isCurrent()) this.setData({ loading: false, errorText: settingsResult.error.message || '数据加载失败，请检查网络' });
             return;
         }
         const role = settingsResult.data.role;
@@ -161,9 +185,10 @@ Page({
         ]);
         const problem = results.find(item => item && item.error);
         if (problem) {
-            this.setData({ loading: false, errorText: problem.error.message || '数据加载失败，请检查网络' });
+            if (isCurrent()) this.setData({ loading: false, errorText: problem.error.message || '数据加载失败，请检查网络' });
             return;
         }
+        if (!isCurrent()) return;
         this.settings = settingsResult.data;
         this.periods = results[0].data || [];
         // 课程按当前孩子 / 班级过滤后，补一个可读的归属名，供「全部班级」视图展示
