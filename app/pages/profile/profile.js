@@ -3,6 +3,7 @@ const { ROLES } = require('../../utils/config');
 const Session = require('../../utils/session');
 const store = require('../../utils/store');
 const scopes = require('../../utils/scopes');
+const S = require('../../utils/schedule');
 
 // 身份介绍按当前角色展示：家长只看孩子、老师只看班级，不交叉提到另一种角色。
 function roleIntroOf(role) {

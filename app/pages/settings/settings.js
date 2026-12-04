@@ -476,7 +476,10 @@ Page({
         });
         if (!confirmed) return;
         this.setData({ calendarBusy: true });
-        const result = await reminder.syncCalendar(this.courses, this.data.termStart, LEAD_OPTIONS[this.data.leadIndex]);
+        // leadIndex 可能指向 load 时动态补进的非标准提前量（如 12 分钟），
+        // 必须用当前展示的 leadOptions 取值，不能用固定的 LEAD_OPTIONS。
+        const leadOptions = this.data.leadOptions || LEAD_OPTIONS;
+        const result = await reminder.syncCalendar(this.courses, this.data.termStart, leadOptions[this.data.leadIndex]);
         this.setData({ calendarBusy: false });
         if (result.error) {
             wx.showToast({ title: result.error.message || '同步失败', icon: 'none' });
