@@ -138,4 +138,6 @@
             <text>›</text>
         </view>
     </block>
+
+    <privacy-dialog />
 </view>

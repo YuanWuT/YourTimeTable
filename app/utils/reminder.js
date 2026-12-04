@@ -14,7 +14,7 @@ function requestSubscribe() {
             data: null,
             error: {
                 code: 'NOT_CONFIGURED',
-                message: '尚未配置订阅消息模板 ID。上线前请在微信公众平台申请「上课提醒」模板，并填入 utils/config.js。',
+                message: '微信订阅消息暂未开放，可使用手机日历提醒。',
             },
         });
     }

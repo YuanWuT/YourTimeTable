@@ -45,4 +45,6 @@
             <button class="primary-btn" bindtap="goImport">去录入课程表</button>
         </view>
     </block>
+
+    <privacy-dialog />
 </view>

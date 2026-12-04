@@ -111,4 +111,6 @@
             <text wx:if="{{item.selected}}" class="role-option-check">✓</text>
         </view>
     </view>
+
+    <privacy-dialog />
 </view>

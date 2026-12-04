@@ -1,0 +1,15 @@
+<view wx:if="{{visible}}" class="privacy-mask" catchtouchmove="noop">
+    <view class="privacy-card" catchtap="noop">
+        <view class="privacy-icon">🔒</view>
+        <text class="privacy-title">个人信息保护提示</text>
+        <text class="privacy-desc">为使用拍照识别、文件导入和日历提醒等功能，需要先阅读并同意 {{privacyContractName}}。课程数据仍按你的微信登录身份保存在云端。</text>
+        <text wx:if="{{referrer}}" class="privacy-referrer">当前操作需要此授权：{{referrer}}</text>
+        <view class="privacy-actions">
+            <button class="privacy-btn privacy-btn-secondary" bindtap="handleDisagree">暂不同意</button>
+            <button id="privacy-agree-btn" class="privacy-btn privacy-btn-primary"
+                    open-type="agreePrivacyAuthorization"
+                    bindagreeprivacyauthorization="handleAgree">同意并继续</button>
+        </view>
+        <text class="privacy-link" bindtap="handleOpenContract">查看隐私协议全文 ›</text>
+    </view>
+</view>

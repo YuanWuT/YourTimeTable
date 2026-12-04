@@ -43,4 +43,6 @@
             <button class="primary-btn" bindtap="goSchedule">查看课表</button>
         </view>
     </block>
+
+    <privacy-dialog />
 </view>

@@ -1,4 +1,5 @@
 const { cloud } = require('./utils/cloud');
+const privacy = require('./utils/privacy');
 
 App({
     globalData: {
@@ -9,6 +10,10 @@ App({
     },
 
     onLaunch() {
+        // 隐私授权监听是“替换式”注册，只能在这里初始化一次。
+        // 页面通过 privacy-dialog 组件展示弹窗；未同意前微信会拦截隐私接口。
+        privacy.init();
+        privacy.checkSetting();
         // 会话恢复由各页面 onShow 通过 ensureSession() 完成。
         // 不使用本地存储伪造登录态：跨设备数据一律以云端会话为准。
     },

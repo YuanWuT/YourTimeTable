@@ -93,4 +93,6 @@
     <!-- 课程详情：只读查看，编辑 / 删除需要用户再点一次 -->
     <course-detail visible="{{showCourseDetail}}" course="{{detailCourse}}" roleName="{{roleName}}"
                    bind:close="closeCourseDetail" bind:edit="editFromDetail" bind:remove="removeFromDetail" />
+
+    <privacy-dialog />
 </view>

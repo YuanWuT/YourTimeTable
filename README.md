@@ -50,13 +50,13 @@ git pull
 
 - `app/node_modules`（SDK 源码）和 `app/miniprogram_npm`（小程序可加载的构建产物）都已入库，另一台 clone 后**不需要** `npm install`，也不需要微信开发者工具点「构建 npm」。
 - 如果用微信开发者工具打开，导入的是 **`app` 子目录**（不是仓库根目录），因为 `project.config.json` 在 `app/` 里。
-- 调试期 `project.config.json` 用的是 `touristappid`，WorkBuddy 的应用预览面板可直接看效果；官方 IDE 会拒绝 touristappid 工程，换成真实 AppID 后再用 IDE 做真机调试。
+- `project.config.json` 已配置正式 AppID `wx78e91e35784a09a9`；WorkBuddy 的应用预览面板仍可直接看效果，官方 IDE 也可用该 AppID 做真机调试。
 
 ## 四、调试期的边界
 
 **不用管**
 
-- 真实小程序 AppID、微信扫码绑定体验版、订阅消息模板 ID。
+- 微信扫码绑定体验版、订阅消息模板 ID。
 - `app/utils/config.js` 里的 `publishableKey` / OAuth clientId —— 继续指向云应用 `wbapp_4PAcxfFnvI1BM8NLK5FI9m`，保持不变。
 
 **要注意**
@@ -67,7 +67,16 @@ git pull
 
 ## 五、正式上线前待办（现在不用做）
 
-申请订阅消息模板并填 `SUBSCRIBE_TEMPLATE_IDS`、配置服务端定时推送、确认 `https://mp-api.app.workbuddy.host` 在 request 合法域名、绑定真实小程序 AppID 与微信、填写用户隐私保护指引。
+申请订阅消息模板并填 `SUBSCRIBE_TEMPLATE_IDS`、配置服务端定时推送、确认 `https://mp-api.app.workbuddy.host` 在 request 合法域名、在 WorkBuddy 预览面板绑定已配置 AppID 的小程序。
+
+用户隐私保护指引的代码侧已适配：`app.json` 开启 `__usePrivacyCheck__`，`utils/privacy.js` 统一监听隐私授权，`components/privacy-dialog` 在所有页面展示同意弹窗。后台仍需人工在「微信公众平台 → 设置 → 功能设置 → 用户隐私保护指引」（新版也可能显示为「设置 → 服务内容声明 → 用户隐私保护指引」）填写并提交，至少声明以下四项用途：
+
+- 相册 / 选中的照片或视频：拍照或选择课程表图片进行识别录入
+- 摄像头：拍摄纸质课程表进行识别录入
+- 选中的文件：从微信聊天记录选择 Excel / CSV 文件导入课程表
+- 日历（仅写入）权限：把上课时间写入手机日历并设置课前提醒
+
+后台声明必须先审核通过，再提交代码审核和发布；若声明与代码实际调用的隐私接口不一致，代码审核会被驳回。
 
 ## 六、云服务与应用身份（2026-11-12 核对，跨设备必读）
 

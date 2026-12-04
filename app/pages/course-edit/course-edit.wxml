@@ -163,4 +163,6 @@
             </view>
         </view>
     </block>
+
+    <privacy-dialog />
 </view>

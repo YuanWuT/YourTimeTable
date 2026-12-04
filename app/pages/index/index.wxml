@@ -313,4 +313,6 @@
             <button class="primary-btn grow" bindtap="savePeriodTime" loading="{{periodSaving}}" disabled="{{periodSaving}}">保存</button>
         </view>
     </view>
+
+    <privacy-dialog />
 </view>

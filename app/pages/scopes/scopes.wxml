@@ -112,4 +112,6 @@
             <button class="primary-btn grow" bindtap="saveEditor" loading="{{saving}}" disabled="{{saving}}">保存</button>
         </view>
     </view>
+
+    <privacy-dialog />
 </view>

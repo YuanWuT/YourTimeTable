@@ -449,7 +449,7 @@ Page({
         if (result.error) {
             wx.showModal({
                 title: '微信通知还需一步配置',
-                content: result.error.message + '\n\n小程序端已完成订阅授权入口；正式推送需要服务端在上课前调用订阅消息发送接口。',
+                content: result.error.message + '\n\n你也可以用下面的手机日历提醒功能。',
                 showCancel: false,
                 confirmText: '我知道了',
             });
