@@ -158,4 +158,20 @@ Page({
     },
 
     noop() {},
+
+    // 右上角「转发 / 分享到朋友圈」：页面级回调，缺失时菜单会灰掉并显示
+    // 「当前页面不可转发/不可分享」。统一分享到首页，避免在详情页泄露课程内容。
+    onShareAppMessage() {
+        return {
+            title: '小辰课程表 · 打开就能看到今天上什么课',
+            path: '/pages/index/index',
+        };
+    },
+
+    onShareTimeline() {
+        return {
+            title: '小辰课程表 · 按星期节次排课，支持单双周与上课提醒',
+            query: '',
+        };
+    },
 });
