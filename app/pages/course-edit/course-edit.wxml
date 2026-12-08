@@ -113,7 +113,13 @@
 
             <view class="field">
                 <text class="field-label">重复周次</text>
-                <view class="option-row">
+                <view wx:if="{{form.course_mode === 'once' || form.course_mode === 'range'}}" class="week-disabled">
+                    <view class="option-row">
+                        <view wx:for="{{weekTypes}}" wx:key="key" class="option option-disabled">{{item.name}}</view>
+                    </view>
+                    <text class="week-disabled-hint">仅单次 / 日期范围按下方日期生效，不按周重复</text>
+                </view>
+                <view wx:else class="option-row">
                     <view wx:for="{{weekTypes}}" wx:key="key"
                           class="option {{item.selected ? 'option-active' : ''}}"
                           data-key="{{item.key}}" bindtap="onWeekType">{{item.name}}</view>
@@ -123,9 +129,9 @@
             <view class="field">
                 <text class="field-label">生效范围</text>
                 <picker mode="selector" range="{{courseModes}}" range-key="name" value="{{modeIndex}}" bindchange="onModeChange">
-                    <view class="picker-value">{{courseModes[modeIndex].name}} <text class="picker-arrow">›</text></view>
+                    <view class="picker-value compact-picker">{{courseModes[modeIndex].name}} <text class="picker-arrow">›</text></view>
                 </picker>
-                <text class="time-hint">整个学期按周重复；仅单次 / 日期范围按下面的日期生效</text>
+                <text class="time-hint mode-hint">整个学期按周重复；仅单次 / 日期范围按下面的日期生效</text>
             </view>
             <block wx:if="{{form.course_mode === 'once' || form.course_mode === 'range'}}">
                 <view class="field">

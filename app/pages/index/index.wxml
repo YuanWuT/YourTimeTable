@@ -95,6 +95,7 @@
                     <text class="next-kicker">下一节课 · {{nextCourse.when}}</text>
                     <text class="next-title">{{nextCourse.title}}</text>
                     <text class="next-meta">{{nextCourse.timeText}} · {{nextCourse.locationText}}</text>
+                    <text class="next-extra remind-hint">🔔 {{nextCourse.remindHint}}</text>
                     <text wx:if="{{nextCourse.teacherText}}" class="next-extra">老师 · {{nextCourse.teacherText}}</text>
                     <text wx:if="{{nextCourse.noteText}}" class="next-extra">备注 · {{nextCourse.noteText}}</text>
                 </view>

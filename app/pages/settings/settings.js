@@ -73,8 +73,10 @@ Page({
         templatesReady: false,
         subscribeStatus: '未开启',
         courseCount: 0,
+        remindCourseCount: 0,
         calendarBusy: false,
         calendarConfirm: false,
+        calendarAuthDenied: false,
         periodCountOptions: PERIOD_COUNT_OPTIONS,
         periodCountLabels: PERIOD_COUNT_OPTIONS.map(n => n + ' 节'),
         periodCountIndex: 3,
@@ -142,6 +144,8 @@ Page({
         const courses = results[1].data || [];
         this.settings = settings;
         this.courses = courses;
+        const remindCourseCount = courses.filter(course => course.remind === true).length;
+        const calendarAuthDenied = (await reminder.calendarAuthorized()) === false;
         let subscribeStatus = '未开启';
         try {
             const state = settings.subscribe_state ? JSON.parse(settings.subscribe_state) : null;
@@ -175,6 +179,8 @@ Page({
             templatesReady: reminder.templatesReady(),
             subscribeStatus: subscribeStatus,
             courseCount: courses.length,
+            remindCourseCount: remindCourseCount,
+            calendarAuthDenied: calendarAuthDenied,
             periodCountOptions: countOptions,
             periodCountLabels: countOptions.map(n => n + ' 节'),
             periodCountIndex: Math.max(0, countOptions.indexOf(periods.length)),
@@ -461,11 +467,34 @@ Page({
         wx.showToast({ title: result.data.allAccepted ? '订阅消息已开启' : '部分模板未授权', icon: 'none' });
     },
 
-    syncCalendar() {
+    async syncCalendar() {
         if (this.data.calendarBusy) return;
         // 日历 API 必须「仅在点击行为时调用」。用页面内确认态代替 wx.showModal 的
         // await 回调：确认按钮的 tap 本身就是一次用户点击，能落在同步调用栈里。
         // showModal 的 success 是异步回调，在其中调用日历 API 会被微信拒绝。
+        if (!this.data.remindEnabled) {
+            wx.showToast({ title: '请先打开「启用上课提醒」总开关', icon: 'none' });
+            return;
+        }
+        if (this.data.remindCourseCount === 0) {
+            wx.showToast({ title: '还没有课程开启提醒，请先批量开提醒', icon: 'none' });
+            return;
+        }
+        // 用户曾在系统弹窗里拒绝过日历权限时，addPhoneCalendar 会静默失败，
+        // 这里主动申请一次；申请仍在点击调用栈内，不会触发微信的调用限制。
+        if (this.data.calendarAuthDenied) {
+            const granted = await reminder.authorizeCalendar();
+            if (!granted) {
+                wx.showModal({
+                    title: '需要日历权限',
+                    content: '请在「微信 → 我 → 设置 → 隐私 → 日历」中允许访问日历，再回来同步。提醒写入手机系统日历后，体验版和正式版都会到点提醒。',
+                    showCancel: false,
+                    confirmText: '我知道了',
+                });
+                return;
+            }
+            this.setData({ calendarAuthDenied: false });
+        }
         this.setData({ calendarConfirm: true });
     },
 
@@ -482,6 +511,15 @@ Page({
         const result = await reminder.syncCalendar(this.courses, this.data.termStart, leadOptions[this.data.leadIndex]);
         this.setData({ calendarBusy: false });
         if (result.error) {
+            if (result.error.code === 'NO_COURSE_REMIND') {
+                wx.showModal({
+                    title: '没有需要提醒的课程',
+                    content: result.error.message,
+                    showCancel: false,
+                    confirmText: '我知道了',
+                });
+                return;
+            }
             wx.showToast({ title: result.error.message || '同步失败', icon: 'none' });
             return;
         }
@@ -493,6 +531,15 @@ Page({
                 content: '一次最多写入 40 条日历提醒，本次写入 ' + info.added + ' 条。'
                     + '课程较多时请删掉不需要提醒的课程，或改用微信订阅消息；'
                     + '重复点击「同步日历」会在系统日历里产生重复事件。',
+                showCancel: false,
+                confirmText: '我知道了',
+            });
+            return;
+        }
+        if (info.alarmAdjusted > 0) {
+            wx.showModal({
+                title: '部分提醒已改为上课时响铃',
+                content: '有 ' + info.alarmAdjusted + ' 节课的「提前提醒」时间点已过（临近上课才同步日历时会出现），系统日历不会补发过期提醒，已自动改为上课时刻响铃。想提前 N 分钟提醒，请在上课前至少 N 分钟完成同步。',
                 showCancel: false,
                 confirmText: '我知道了',
             });

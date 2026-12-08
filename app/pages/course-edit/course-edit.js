@@ -18,6 +18,15 @@ const WEEK_TYPES = [
     { key: 'odd', name: '仅单周' },
     { key: 'even', name: '仅双周' },
 ];
+
+// 单次 / 日期范围课程按真实日期生效，「重复周次」不适用：
+// UI 上不高亮任何周次选项，也不允许点击，避免和「仅单次」自相矛盾。
+function weekTypeSelection(mode, weekType) {
+    const dated = mode === 'once' || mode === 'range';
+    return WEEK_TYPES.map(item => Object.assign({}, item, {
+        selected: !dated && item.key === weekType,
+    }));
+}
 // 生效范围：整学期（默认，兼容老数据）、仅单次、日期范围
 const COURSE_MODES = [
     { key: 'term', name: '整个学期' },
@@ -257,7 +266,7 @@ Page({
         // 历史数据里可能有更长的备注，编辑时也统一收到上限，避免课表格子被撑乱。
         form.note = String(form.note || '').slice(0, NOTE_MAX_LENGTH);
         const colors = COURSE_COLORS.map(item => Object.assign({}, item, { selected: item.key === form.color }));
-        const weekTypes = WEEK_TYPES.map(item => Object.assign({}, item, { selected: item.key === form.week_type }));
+        const weekTypes = weekTypeSelection(form.course_mode, form.week_type);
         const modeIndex = Math.max(0, COURSE_MODES.findIndex(item => item.key === form.course_mode));
         const foundIndex = periods.findIndex(item => Number(item.sort_no) === Number(form.period_no));
         this.setData(Object.assign({
@@ -356,6 +365,9 @@ Page({
     },
 
     onWeekType(event) {
+        // 单次 / 日期范围课程按日期生效，周次不参与，点击应直接忽略
+        const mode = this.data.form.course_mode;
+        if (mode === 'once' || mode === 'range') return;
         const key = event.currentTarget.dataset.key;
         const weekTypes = this.data.weekTypes.map(item => Object.assign({}, item, { selected: item.key === key }));
         this.setData({ weekTypes: weekTypes, form: Object.assign({}, this.data.form, { week_type: key }) });
@@ -388,7 +400,10 @@ Page({
         if (mode.key === 'once' && !form.effect_start) form.effect_start = S.formatDate(new Date());
         if (mode.key === 'once') form.effect_end = form.effect_start;
         if (mode.key === 'range' && !form.effect_end) form.effect_end = form.effect_start;
-        this.setData({ modeIndex: index, form: form, errorText: '' });
+        // 切换生效范围时同步周次选项：单次 / 日期范围不高亮任何周次；
+        // 切回整个学期时恢复用户原来选过的周次（默认每周）。
+        const weekTypes = weekTypeSelection(mode.key, form.week_type);
+        this.setData({ modeIndex: index, form: form, weekTypes: weekTypes, errorText: '' });
     },
 
     // 起始 / 结束日期选择：date 模式返回 YYYY-MM-DD；单次模式下两端联动

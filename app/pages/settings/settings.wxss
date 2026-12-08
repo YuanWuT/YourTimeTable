@@ -237,6 +237,17 @@
     line-height: 1.6;
 }
 
+.calendar-auth-tip {
+    margin-top: 12rpx;
+    padding: 16rpx 20rpx;
+    background: #fff3f1;
+    border: 2rpx solid #ffd9d2;
+    border-radius: 14rpx;
+    font-size: 23rpx;
+    color: #b94c37;
+    line-height: 1.6;
+}
+
 .confirm-actions {
     margin-top: 16rpx;
 }

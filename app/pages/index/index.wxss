@@ -297,6 +297,13 @@
     text-overflow: ellipsis;
 }
 
+/* 提醒状态提示：明确倒计时不等于系统通知 */
+.remind-hint {
+    margin-top: 6rpx;
+    font-size: 21rpx;
+    opacity: 0.92;
+}
+
 .next-right {
     margin-left: 20rpx;
     flex: none;

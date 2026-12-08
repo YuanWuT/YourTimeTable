@@ -104,12 +104,15 @@
             <view class="remind-row">
                 <view class="grow">
                     <text class="remind-title">手机日历提醒</text>
-                    <text class="remind-status">按单双周写入系统日历，立即生效（{{courseCount}} 节课）</text>
+                    <text class="remind-status">已开 {{remindCourseCount}} / {{courseCount}} 节课 · 写入系统日历后到点提醒，体验版和正式版都有效</text>
                 </view>
                 <button class="ghost-btn remind-btn" loading="{{calendarBusy}}" disabled="{{calendarBusy}}" bindtap="syncCalendar">同步日历</button>
             </view>
+            <view wx:if="{{calendarAuthDenied}}" class="calendar-auth-tip">
+                <text>日历权限未开启：请在微信「我 → 设置 → 隐私 → 日历」中允许访问，否则无法写入提醒</text>
+            </view>
             <view wx:if="{{calendarConfirm}}" class="calendar-confirm">
-                <text class="confirm-desc">会在系统日历新建上课提醒。重复同步会产生重复事件，建议只在课表变动较大时同步一次。</text>
+                <text class="confirm-desc">会把已开提醒的 {{remindCourseCount}} 节课写入系统日历，到点由手机弹出通知。重复同步会产生重复事件，建议只在课表变动较大时同步一次。</text>
                 <view class="confirm-actions row">
                     <button class="plain-btn grow" bindtap="cancelCalendar">取消</button>
                     <button class="primary-btn grow" bindtap="confirmCalendar">确认写入</button>
@@ -117,8 +120,8 @@
             </view>
 
             <view class="notice-box">
-                <text class="notice-title">关于微信通知</text>
-                <text class="notice-text">可设置默认提前量并同步到手机日历获取系统提醒；订阅消息授权开放后也可在这里开启。</text>
+                <text class="notice-title">为什么设置后没有提醒？</text>
+                <text class="notice-text">提醒分两步：①在首页批量选中课程「开提醒」或编辑单节课打开「上课提醒」；②回来点「同步日历」写入手机系统日历。日历提醒由手机系统发出，体验版与正式版一样有效，不依赖微信订阅消息。订阅消息需申请模板并接入服务端定时推送，当前暂未开放。</text>
             </view>
         </view>
 

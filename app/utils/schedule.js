@@ -113,6 +113,8 @@ function courseActiveOnDate(course, date) {
 function courseVisible(course, parity, date) {
     // 单次 / 日期范围课程先按真实日期过滤，再按单双周筛选
     if (!courseActiveOnDate(course, date)) return false;
+    // 单次 / 日期范围按日期生效，周次不适用：老数据残留 odd/even 也不能把课藏掉
+    if (course.course_mode === 'once' || course.course_mode === 'range') return true;
     // parity === 'all' 表示「全部周次」视图：单周课、双周课、每周课都显示
     if (parity === 'all') return true;
     return !course.week_type || course.week_type === 'all' || course.week_type === parity;
@@ -261,7 +263,9 @@ function styleCourse(course) {
     const end = String(course.end_time || '').trim();
     const teacher = course.teacher || '';
     const note = clipText(course.note, NOTE_MAX_LENGTH);
-    const weekText = weekTypeLabel(course.week_type);
+    const weekText = course.course_mode === 'once' ? '单次'
+        : course.course_mode === 'range' ? '日期范围'
+            : weekTypeLabel(course.week_type);
     return Object.assign({}, course, {
         bg: palette.bg,
         fg: palette.fg,

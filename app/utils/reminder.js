@@ -55,13 +55,16 @@ function nextOccurrences(course, termStart, count) {
     const result = [];
     const targetDay = Number(course.day_of_week) || 1;
     const type = course.week_type || 'all';
+    // 单次 / 日期范围按日期生效，周次不参与筛选；老数据里可能残留 odd/even，
+    // 若不跳过单双周判断，日期范围内的课会在「不对的周」被漏掉提醒。
+    const dated = course.course_mode === 'once' || course.course_mode === 'range';
     for (let i = 0; i < 112 && result.length < count; i += 1) {
         const date = addDays(now, i);
         if (dayOfWeek(date) !== targetDay) continue;
         // 单次 / 日期范围课程只在生效日期内生成提醒，避免过期课程还弹通知
         if (!courseActiveOnDate(course, date)) continue;
         const parity = parityOf(date, termStart);
-        if (type !== 'all' && type !== parity) continue;
+        if (!dated && type !== 'all' && type !== parity) continue;
         const start = occurrenceAt(date, course.start_time);
         if (start.getTime() <= now.getTime()) continue;
         const endMinutes = timeToMinutes(course.end_time);
@@ -71,16 +74,28 @@ function nextOccurrences(course, termStart, count) {
     return result;
 }
 
-function calendarPayload(course, start, end, leadMinutes) {
+function calendarPayload(course, start, end, leadMinutes, now) {
     const lead = Math.max(0, Number(leadMinutes) || 0);
+    const alarmAt = start.getTime() - lead * 60 * 1000;
+    const reference = now ? now.getTime() : Date.now();
+    // 关键：如果算出来的提醒时刻已经过去（例如 11:36 同步 11:40 的课、提前 5 分钟），
+    // 系统日历不会补发已经过期的提醒，用户这次就完全收不到通知。
+    // 降级为「上课时刻提醒」（alarmOffset=0），保证临近上课时至少响一次。
+    const offset = alarmAt <= reference ? 0 : lead * 60;
     return {
         title: '上课提醒 · ' + course.title,
         startTime: seconds(start),
         endTime: seconds(end),
         allDay: false,
         alarm: true,
-        alarmOffset: lead * 60,
-        description: (course.teacher ? course.teacher + ' · ' : '') + (course.week_type === 'all' ? '每周' : course.week_type === 'odd' ? '仅单周' : '仅双周') + '课程',
+        alarmOffset: offset,
+        // 统计用：是否因提醒时刻已过而降级，便于提示用户
+        _alarmAdjusted: offset !== lead * 60,
+        description: (course.teacher ? course.teacher + ' · ' : '')
+            + (course.course_mode === 'once' ? '单次'
+                : course.course_mode === 'range' ? '日期范围'
+                    : course.week_type === 'all' ? '每周' : course.week_type === 'odd' ? '仅单周' : '仅双周')
+            + '课程',
         location: course.location || '',
     };
 }
@@ -98,6 +113,40 @@ function callCalendar(method, payload) {
     });
 }
 
+// 查询系统日历写入权限：true 已授权 / false 已拒绝 / null 未询问。
+// 已拒绝时 addPhoneCalendar 会静默 fail，必须显式引导用户去「设置」里打开。
+function calendarAuthorized() {
+    return new Promise((resolve) => {
+        if (typeof wx.getSetting !== 'function') {
+            resolve(null);
+            return;
+        }
+        wx.getSetting({
+            success(res) {
+                const value = res && res.authSetting && res.authSetting['scope.addPhoneCalendar'];
+                resolve(value === true ? true : value === false ? false : null);
+            },
+            fail() { resolve(null); },
+        });
+    });
+}
+
+// 主动申请日历写入权限，避免用户点了「确认写入」后得到 0 条却不知道原因。
+// 必须在点击调用栈内调用，返回的 Promise 只用于更新提示，不需要在后续回调里写日历。
+function authorizeCalendar() {
+    return new Promise((resolve) => {
+        if (typeof wx.authorize !== 'function') {
+            resolve(false);
+            return;
+        }
+        wx.authorize({
+            scope: 'scope.addPhoneCalendar',
+            success: () => resolve(true),
+            fail: () => resolve(false),
+        });
+    });
+}
+
 async function syncCalendar(courses, termStart, defaultLead) {
     if (!courses || courses.length === 0) {
         return { data: { added: 0, skipped: 0 }, error: { code: 'EMPTY', message: '还没有课程，先添加课程再同步日历' } };
@@ -107,44 +156,70 @@ async function syncCalendar(courses, termStart, defaultLead) {
     }
     const tasks = [];
     let skipped = 0;
+    let alarmAdjusted = 0;
     courses.forEach((course) => {
-        if (course.remind === false) {
+        // 只有用户显式开启提醒的课程才写入系统日历。全局开关与单课开关
+        // 都由调用方保证，这里只负责「已经决定要提醒」的课程。
+        if (course.remind !== true) {
             skipped += 1;
             return;
         }
         const lead = Number(course.lead_minutes);
         const leadMinutes = Number.isFinite(lead) ? lead : (Number(defaultLead) || 15);
-        if (course.week_type === 'all') {
+        // 单次 / 日期范围课程即使选了「每周」，也绝不能写成无限重复事件，
+        // 否则一次性的课会在之后每一周都响铃（上一版就漏了这一层）。
+        const dated = course.course_mode === 'once' || course.course_mode === 'range';
+        if (course.week_type === 'all' && !dated) {
             const list = nextOccurrences(course, termStart, 1);
             if (list.length === 0) {
                 skipped += 1;
                 return;
             }
+            const payload = calendarPayload(course, list[0].start, list[0].end, leadMinutes);
+            if (payload._alarmAdjusted) alarmAdjusted += 1;
+            delete payload._alarmAdjusted;
             tasks.push(callCalendar('addPhoneRepeatCalendar', Object.assign(
-                calendarPayload(course, list[0].start, list[0].end, leadMinutes),
+                payload,
                 { repeatInterval: 'week' },
             )));
         } else {
-            // 系统日历只支持按周重复，单/双周课程改为写入未来 6 次单次事件，避免错周误提醒
-            const list = nextOccurrences(course, termStart, 6);
+            // 系统日历只支持按周重复，单/双周课程改为写入未来 6 次单次事件，避免错周误提醒。
+            // 日期范围课程写满整个生效区间（受总数 40 上限约束），到期后自然不再响铃。
+            const wanted = course.course_mode === 'range' ? 40 : 6;
+            const list = nextOccurrences(course, termStart, wanted);
             if (list.length === 0) {
                 skipped += 1;
                 return;
             }
             list.forEach((item) => {
-                tasks.push(callCalendar('addPhoneCalendar', calendarPayload(course, item.start, item.end, leadMinutes)));
+                const payload = calendarPayload(course, item.start, item.end, leadMinutes);
+                if (payload._alarmAdjusted) alarmAdjusted += 1;
+                delete payload._alarmAdjusted;
+                tasks.push(callCalendar('addPhoneCalendar', payload));
             });
         }
     });
     if (tasks.length === 0) {
-        return { data: { added: 0, skipped: skipped }, error: { code: 'EMPTY', message: '没有需要提醒的课程' } };
+        return {
+            data: { added: 0, skipped: skipped },
+            error: {
+                code: 'NO_COURSE_REMIND',
+                message: '没有开启提醒的课程。请打开单节课的「上课提醒」开关，或在首页批量开提醒后再同步',
+            },
+        };
     }
     const limited = tasks.slice(0, 40);
     // 所有日历 API 都在同一次点击的同步调用栈里发起，满足「仅在点击行为时调用」的限制
     const results = await Promise.all(limited);
     const added = results.filter(Boolean).length;
     return {
-        data: { added: added, failed: results.length - added, skipped: skipped, truncated: tasks.length > limited.length },
+        data: {
+            added: added,
+            failed: results.length - added,
+            skipped: skipped,
+            truncated: tasks.length > limited.length,
+            alarmAdjusted: alarmAdjusted,
+        },
         error: null,
     };
 }
@@ -153,4 +228,6 @@ module.exports = {
     templatesReady,
     requestSubscribe,
     syncCalendar,
+    calendarAuthorized,
+    authorizeCalendar,
 };

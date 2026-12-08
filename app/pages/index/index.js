@@ -388,7 +388,7 @@ Page({
                 settings.term_start,
                 todayKey,
             ),
-            nextCourse: S.nextClass(courses, settings.term_start),
+            nextCourse: this.decorateNextCourse(S.nextClass(courses, settings.term_start)),
         };
         // 批量模式、以及「只刷新不归位」的场景下完全不改写滚动目标
         if (!keepScroll && !this.data.batchMode) {
@@ -396,6 +396,19 @@ Page({
             if (target !== this.data.scrollIntoId) patch.scrollIntoId = target;
         }
         this.setData(patch);
+    },
+
+    // 首页「下一节课」卡片上的倒计时只是页内展示，不会触发任何通知。
+    // 把该课的提醒开关状态一并带出来，避免用户误以为看到倒计时就等于设好了提醒。
+    decorateNextCourse(course) {
+        if (!course) return null;
+        const remindOn = course.remind === true;
+        return Object.assign({}, course, {
+            remindOn: remindOn,
+            remindHint: remindOn
+                ? '已开提醒 · 需同步日历才会响铃'
+                : '未开提醒 · 长按课程卡片可批量开启',
+        });
     },
 
     switchView(event) {
@@ -822,11 +835,24 @@ Page({
         ));
         getApp().globalData.courses = this.courses;
         this.refreshSelection();
-        wx.showToast({
-            title: changed < ids.length
-                ? '已设置 ' + changed + ' 节，' + (ids.length - changed) + ' 节未找到'
-                : (enabled ? '已开启 ' + changed + ' 节课提醒' : '已关闭 ' + changed + ' 节课提醒'),
-            icon: changed < ids.length ? 'none' : 'success',
+        if (changed < ids.length) {
+            wx.showToast({ title: '已设置 ' + changed + ' 节，' + (ids.length - changed) + ' 节未找到', icon: 'none' });
+            return;
+        }
+        if (!enabled) {
+            wx.showToast({ title: '已关闭 ' + changed + ' 节课提醒', icon: 'success' });
+            return;
+        }
+        // 开提醒只是数据标记，必须写入手机日历才会到点响铃。给出明确指引，
+        // 避免用户以为开了开关就等于设好了提醒。
+        wx.showModal({
+            title: '提醒已开启',
+            content: '已为 ' + changed + ' 节课开启提醒。还需到「我的 → 设置 → 上课提醒」点「同步日历」写入手机系统日历，才会到点响铃；体验版和正式版都有效。',
+            confirmText: '去同步',
+            cancelText: '稍后',
+            success: res => {
+                if (res.confirm) wx.navigateTo({ url: '/pages/settings/settings' });
+            },
         });
     },
 

@@ -118,6 +118,16 @@
     line-height: 1.5;
 }
 
+/* 生效范围选择器：缩短菜单高度，提示文字改为正间距下移，避免压在选择器上 */
+.compact-picker {
+    min-height: 72rpx;
+    padding: 12rpx 22rpx;
+}
+
+.mode-hint {
+    margin: 12rpx 0 20rpx;
+}
+
 .time-dash {
     width: 44rpx;
     flex: none;
@@ -151,6 +161,19 @@
     border-color: #2f6bed;
     color: #2f6bed;
     font-weight: 600;
+}
+
+/* 单次 / 日期范围课程：周次不适用，灰显且不可点 */
+.option-disabled {
+    opacity: 0.45;
+}
+
+.week-disabled-hint {
+    display: block;
+    margin: 12rpx 0 4rpx;
+    font-size: 21rpx;
+    color: #8a94a6;
+    line-height: 1.5;
 }
 
 .color-row {
