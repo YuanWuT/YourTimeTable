@@ -168,10 +168,32 @@ function timeRangesOverlap(a, b) {
     return as < be && bs < ae;
 }
 
+// 单次 / 日期范围课程的生效区间；学期课返回 null 表示覆盖全学期。
+function dateRangeOf(course) {
+    const mode = (course && course.course_mode) || 'term';
+    if (mode === 'term') return null;
+    const start = (course && course.effect_start) || '';
+    const end = (course && course.effect_end) || '';
+    if (!start && !end) return null;
+    return { start: start || end, end: end || start };
+}
+
+// 两节课的生效日期是否可能落在同一天。学期课与任何课都可能相遇；
+// 两节单次 / 范围课若日期区间完全错开，即使同星期同时间也不是冲突。
+function courseDateRangesOverlap(a, b) {
+    const ra = dateRangeOf(a);
+    const rb = dateRangeOf(b);
+    if (!ra || !rb) return true;
+    return ra.start <= rb.end && rb.start <= ra.end;
+}
+
 // 同一天、周次会相遇、时间有交集 => 这段时间被排了两次课
 function coursesConflict(a, b) {
     if (!a || !b) return false;
     if (Number(a.day_of_week) !== Number(b.day_of_week)) return false;
+    // 不同日期的单次课不能算冲突：否则 12-10 和 12-17 的两节同时间课
+    // 会互相拦住保存，导入 / 分享时也会被误判为重复而整批跳过。
+    if (!courseDateRangesOverlap(a, b)) return false;
     if (!weekTypesConflict(a.week_type, b.week_type)) return false;
     return timeRangesOverlap(a, b);
 }

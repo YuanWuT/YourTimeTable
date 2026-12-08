@@ -155,6 +155,7 @@ async function syncCalendar(courses, termStart, defaultLead) {
         return { data: null, error: { code: 'UNSUPPORTED', message: '当前微信版本不支持日历提醒，请升级微信后重试' } };
     }
     const tasks = [];
+    const now = new Date();
     let skipped = 0;
     let alarmAdjusted = 0;
     courses.forEach((course) => {
@@ -170,18 +171,34 @@ async function syncCalendar(courses, termStart, defaultLead) {
         // 否则一次性的课会在之后每一周都响铃（上一版就漏了这一层）。
         const dated = course.course_mode === 'once' || course.course_mode === 'range';
         if (course.week_type === 'all' && !dated) {
-            const list = nextOccurrences(course, termStart, 1);
+            // 取两次：第一次若因临近上课导致「提前提醒」时刻已过，只把这一次降级为
+            // 上课时刻响铃；重复事件从第二次开始，仍保留原来的提前量。
+            // 否则降级会作用于整条重复事件，之后每周都变成上课时刻才响。
+            const list = nextOccurrences(course, termStart, 2);
             if (list.length === 0) {
                 skipped += 1;
                 return;
             }
-            const payload = calendarPayload(course, list[0].start, list[0].end, leadMinutes);
-            if (payload._alarmAdjusted) alarmAdjusted += 1;
-            delete payload._alarmAdjusted;
-            tasks.push(callCalendar('addPhoneRepeatCalendar', Object.assign(
-                payload,
-                { repeatInterval: 'week' },
-            )));
+            const firstPayload = calendarPayload(course, list[0].start, list[0].end, leadMinutes, now);
+            if (firstPayload._alarmAdjusted) {
+                delete firstPayload._alarmAdjusted;
+                tasks.push(callCalendar('addPhoneCalendar', firstPayload));
+                alarmAdjusted += 1;
+                if (list[1]) {
+                    const repeatPayload = calendarPayload(course, list[1].start, list[1].end, leadMinutes, now);
+                    delete repeatPayload._alarmAdjusted;
+                    tasks.push(callCalendar('addPhoneRepeatCalendar', Object.assign(
+                        repeatPayload,
+                        { repeatInterval: 'week' },
+                    )));
+                }
+            } else {
+                delete firstPayload._alarmAdjusted;
+                tasks.push(callCalendar('addPhoneRepeatCalendar', Object.assign(
+                    firstPayload,
+                    { repeatInterval: 'week' },
+                )));
+            }
         } else {
             // 系统日历只支持按周重复，单/双周课程改为写入未来 6 次单次事件，避免错周误提醒。
             // 日期范围课程写满整个生效区间（受总数 40 上限约束），到期后自然不再响铃。
@@ -192,7 +209,7 @@ async function syncCalendar(courses, termStart, defaultLead) {
                 return;
             }
             list.forEach((item) => {
-                const payload = calendarPayload(course, item.start, item.end, leadMinutes);
+                const payload = calendarPayload(course, item.start, item.end, leadMinutes, now);
                 if (payload._alarmAdjusted) alarmAdjusted += 1;
                 delete payload._alarmAdjusted;
                 tasks.push(callCalendar('addPhoneCalendar', payload));

@@ -908,13 +908,11 @@ function sharePayload(courses) {
 }
 
 function makeShareToken() {
+    // wx.getRandomValues 的 success 是异步回调，无法在这里同步取到结果；
+    // 原来那次调用会被下面的随机数覆盖，属于无效代码，直接删掉避免误导。
+    // 16 字节随机值配合服务端 30 天过期与 RLS，足以作为分享 token。
     const bytes = new Uint8Array(16);
-    if (typeof wx !== 'undefined' && wx.getRandomValues) {
-        wx.getRandomValues({ length: 16, success: res => res.randomValues.forEach((v, i) => { bytes[i] = v; }) });
-    }
-    for (let i = 0; i < bytes.length; i += 1) {
-        if (!bytes[i]) bytes[i] = Math.floor(Math.random() * 256);
-    }
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
     return Array.prototype.slice.call(bytes).map(b => (b + 256).toString(36).padStart(2, '0')).join('');
 }
 
@@ -955,6 +953,12 @@ async function getCourseShare(token) {
         const rows = Array.isArray(result && result.data) ? result.data : [];
         const row = rows[0];
         if (!row) return fail({ code: 'NOT_FOUND', message: '分享已失效或已被作者删除' });
+        // RLS 只放行未过期行，但注释承诺「这里再校验一次」却一直没做；
+        // 一旦策略被改动或出现脏数据，过期分享仍会被读出，补上服务端时间校验。
+        const expires = row.expires_at ? new Date(row.expires_at).getTime() : NaN;
+        if (Number.isFinite(expires) && expires <= Date.now()) {
+            return fail({ code: 'EXPIRED', message: '分享已过期，请让作者重新分享' });
+        }
         let payload = [];
         try { payload = JSON.parse(row.payload || '[]'); } catch (e) { payload = []; }
         const courses = (Array.isArray(payload) ? payload : []).map(item => courseFromRow(item));
