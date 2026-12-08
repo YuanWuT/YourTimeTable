@@ -78,6 +78,10 @@ Page({
         selectedIds: [],
         selectedCount: 0,
         batchBusy: false,
+        // 课程分享快照
+        shareBusy: false,
+        showShareSheet: false,
+        shareCount: 0,
         showCourseDetail: false,
         detailCourse: null,
         detailBusy: false,
@@ -245,7 +249,7 @@ Page({
         this.settings = {
             role: 'student',
             term_start: S.defaultTermStart(),
-            remind_enabled: true,
+            remind_enabled: false,
             default_lead: 15,
         };
         this.periods = S.normalizePeriods([]);
@@ -336,7 +340,7 @@ Page({
         const settings = this.settings || {
             role: 'student',
             term_start: S.defaultTermStart(),
-            remind_enabled: true,
+            remind_enabled: false,
             default_lead: 15,
         };
         const courses = this.courses || [];
@@ -750,6 +754,90 @@ Page({
         }, () => this.refreshSelection());
     },
 
+    // 分享课表：把当前选中的课程（未勾选则当前视图全部课程）存成云端快照，
+    // 拿到 token 后弹出转发面板；好友点开后进入导入页把它作为模板导入。
+    async shareCourses() {
+        if (this.data.demoMode || this.data.authState !== 'signed-in') {
+            wx.showToast({ title: '登录后即可分享课表', icon: 'none' });
+            return;
+        }
+        if (this.data.shareBusy) return;
+        const selected = (this.selectedIds || []).map(String);
+        const source = selected.length > 0
+            ? (this.courses || []).filter(course => selected.indexOf(String(course.id)) >= 0)
+            : (this.courses || []).filter(course => !course.deleted);
+        if (source.length === 0) {
+            wx.showToast({ title: '当前视图没有课程可分享', icon: 'none' });
+            return;
+        }
+        this.setData({ shareBusy: true });
+        let result;
+        try {
+            const session = getApp().sessionPromise ? await getApp().ensureSession() : { data: null };
+            result = await store.createCourseShare(
+                source,
+                this.data.roleName + '的课程表',
+                session.data,
+            );
+        } catch (error) {
+            result = { error: { message: (error && error.message) || '分享失败，请重试' } };
+        }
+        this.setData({ shareBusy: false });
+        if (result.error) {
+            wx.showToast({ title: result.error.message || '分享失败', icon: 'none' });
+            return;
+        }
+        this.shareToken = result.data.token;
+        this.setData({
+            showShareSheet: true,
+            shareCount: result.data.count,
+        });
+    },
+
+    closeShareSheet() {
+        this.setData({ showShareSheet: false });
+    },
+
+    // 批量开关提醒：只改选中课程的 remind，写成功后同步内存里的课程，
+    // 让下一节课卡片 / 详情立刻反映新状态，不必等整页重新拉取。
+    async batchSetRemind(enabled) {
+        const ids = (this.selectedIds || []).slice();
+        if (ids.length === 0 || this.data.batchBusy) return;
+        this.setData({ batchBusy: true });
+        let result;
+        try {
+            result = await store.setCoursesRemind(ids, enabled);
+        } catch (error) {
+            result = { error: { message: (error && error.message) || '设置失败，请重试' } };
+        }
+        this.setData({ batchBusy: false });
+        if (result.error) {
+            wx.showToast({ title: result.error.message || '设置失败', icon: 'none' });
+            return;
+        }
+        const changed = typeof result.data === 'number' ? result.data : ids.length;
+        const idSet = ids.map(String);
+        this.courses = (this.courses || []).map(course => (
+            idSet.indexOf(String(course.id)) >= 0 ? Object.assign({}, course, { remind: enabled }) : course
+        ));
+        getApp().globalData.courses = this.courses;
+        this.refreshSelection();
+        wx.showToast({
+            title: changed < ids.length
+                ? '已设置 ' + changed + ' 节，' + (ids.length - changed) + ' 节未找到'
+                : (enabled ? '已开启 ' + changed + ' 节课提醒' : '已关闭 ' + changed + ' 节课提醒'),
+            icon: changed < ids.length ? 'none' : 'success',
+        });
+    },
+
+    batchRemindOn() {
+        this.batchSetRemind(true);
+    },
+
+    batchRemindOff() {
+        this.batchSetRemind(false);
+    },
+
     async confirmBatchRemove() {
         const ids = (this.selectedIds || []).slice();
         if (ids.length === 0 || this.data.batchBusy) return;
@@ -904,6 +992,13 @@ Page({
     // 菜单里的转发和分享才会亮起；否则一直灰着并显示「当前页面不可转发/不可分享」。
     // 这是页面级能力，与小程序是否完成微信认证无关。
     onShareAppMessage() {
+        const token = this.shareToken;
+        if (token) {
+            return {
+                title: this.data.roleName + '的课程表 · 点开可导入为模板',
+                path: '/pages/share/share?token=' + token,
+            };
+        }
         return {
             title: '小辰课程表 · 打开就能看到今天上什么课',
             path: '/pages/index/index',

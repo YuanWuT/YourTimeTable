@@ -221,3 +221,22 @@
     font-size: 21rpx;
     color: #d95050;
 }
+
+.calendar-confirm {
+    margin-top: 16rpx;
+    padding: 20rpx 22rpx;
+    background: #fff8e8;
+    border: 2rpx solid #ffe2a8;
+    border-radius: 16rpx;
+}
+
+.confirm-desc {
+    display: block;
+    font-size: 24rpx;
+    color: #8a6200;
+    line-height: 1.6;
+}
+
+.confirm-actions {
+    margin-top: 16rpx;
+}

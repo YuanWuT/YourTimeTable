@@ -292,3 +292,45 @@ button::after {
     height: calc(140rpx + constant(safe-area-inset-bottom));
     height: calc(140rpx + env(safe-area-inset-bottom));
 }
+
+/* 批量栏的分享入口 */
+.batch-share {
+    font-size: 24rpx;
+    color: #2f6bed;
+    padding: 8rpx 12rpx;
+}
+
+/* 分享课表的转发弹层 */
+.share-sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: #fff;
+    border-radius: 28rpx 28rpx 0 0;
+    padding: 28rpx 32rpx calc(40rpx + env(safe-area-inset-bottom));
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 18rpx;
+    box-shadow: 0 -8rpx 40rpx rgba(20, 40, 80, 0.12);
+}
+
+.share-btn {
+    width: 100%;
+}
+
+.share-tip {
+    font-size: 22rpx;
+    color: #8a94a6;
+    text-align: center;
+}
+
+/* 录入页生效范围 / 日期字段的辅助文字 */
+.time-hint {
+    display: block;
+    font-size: 22rpx;
+    color: #8a94a6;
+    line-height: 1.6;
+    margin-top: 8rpx;
+}

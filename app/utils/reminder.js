@@ -2,7 +2,7 @@
 // 说明：微信订阅消息的「定时推送」需要服务端定时发送能力，小程序端负责授权与保存订阅状态；
 // 手机日历提醒由端上直接写入系统日历，可立即生效，作为可用的本地提醒通道。
 const { SUBSCRIBE_TEMPLATE_IDS } = require('./config');
-const { addDays, dayOfWeek, parityOf, timeToMinutes } = require('./schedule');
+const { addDays, dayOfWeek, parityOf, timeToMinutes, courseActiveOnDate } = require('./schedule');
 
 function templatesReady() {
     return SUBSCRIBE_TEMPLATE_IDS.length > 0;
@@ -58,6 +58,8 @@ function nextOccurrences(course, termStart, count) {
     for (let i = 0; i < 112 && result.length < count; i += 1) {
         const date = addDays(now, i);
         if (dayOfWeek(date) !== targetDay) continue;
+        // 单次 / 日期范围课程只在生效日期内生成提醒，避免过期课程还弹通知
+        if (!courseActiveOnDate(course, date)) continue;
         const parity = parityOf(date, termStart);
         if (type !== 'all' && type !== parity) continue;
         const start = occurrenceAt(date, course.start_time);

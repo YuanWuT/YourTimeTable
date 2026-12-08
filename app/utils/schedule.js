@@ -87,7 +87,32 @@ function weekTypeLabel(type) {
     return '每周';
 }
 
-function courseVisible(course, parity) {
+// 课程在其「生效日期」内才排课；老数据没有 course_mode，按整学期处理，行为不变。
+// date 必须是真实的某一天（Date 或 YYYY-MM-DD）；不传日期时不按范围过滤。
+function courseActiveOnDate(course, date) {
+    const mode = (course && course.course_mode) || 'term';
+    if (mode === 'term') return true;
+    if (!date) return true;
+    const day = parseDate(date);
+    if (!day) return true;
+    const key = formatDate(day);
+    const start = (course && course.effect_start) || '';
+    const end = (course && course.effect_end) || '';
+    if (mode === 'once') {
+        if (!start) return true;
+        return key === start;
+    }
+    if (mode === 'range') {
+        if (start && key < start) return false;
+        if (end && key > end) return false;
+        return true;
+    }
+    return true;
+}
+
+function courseVisible(course, parity, date) {
+    // 单次 / 日期范围课程先按真实日期过滤，再按单双周筛选
+    if (!courseActiveOnDate(course, date)) return false;
     // parity === 'all' 表示「全部周次」视图：单周课、双周课、每周课都显示
     if (parity === 'all') return true;
     return !course.week_type || course.week_type === 'all' || course.week_type === parity;
@@ -328,9 +353,10 @@ function buildWeekColumns(courses, periods, monday, parity, todayKey) {
             endTime: slot.end_time,
             courses: [],
         }));
-        // 同一时段被重复录入的同一门课只显示一次；单周 / 双周不同课仍可并列
+        // 同一时段被重复录入的同一门课只显示一次；单周 / 双周不同课仍可并列。
+        // 传入这一格的真实日期，单次 / 日期范围课程只在自己生效的那一天显示。
         const matched = dedupeCourses(source.filter(course => (
-            Number(course.day_of_week) === day && courseVisible(course, parity)
+            Number(course.day_of_week) === day && courseVisible(course, parity, date)
         )));
         matched.forEach((course) => {
             const index = slotIndexFor(course, slots);
@@ -365,7 +391,7 @@ function buildMonthCells(year, month, courses, termStart, todayKey) {
         const inMonth = date.getMonth() === month - 1 && date.getFullYear() === year;
         const parity = parityOf(date, termStart);
         const day = dayOfWeek(date);
-        const list = dedupeCourses(source.filter(c => Number(c.day_of_week) === day && courseVisible(c, parity)));
+        const list = dedupeCourses(source.filter(c => Number(c.day_of_week) === day && courseVisible(c, parity, date)));
         cells.push({
             key: key,
             dayNumber: date.getDate(),
@@ -389,7 +415,7 @@ function nextClass(courses, termStart) {
         const date = addDays(now, step);
         const day = dayOfWeek(date);
         const parity = parityOf(date, termStart);
-        const list = dedupeCourses(source.filter(c => Number(c.day_of_week) === day && courseVisible(c, parity)));
+        const list = dedupeCourses(source.filter(c => Number(c.day_of_week) === day && courseVisible(c, parity, date)));
         for (let i = 0; i < list.length; i += 1) {
             const start = timeToMinutes(list[i].start_time);
             if (step === 0 && start <= nowMinutes) continue;
@@ -432,6 +458,7 @@ module.exports = {
     parityOf,
     parityLabel,
     weekTypeLabel,
+    courseActiveOnDate,
     courseVisible,
     timeToMinutes,
     isValidTime,

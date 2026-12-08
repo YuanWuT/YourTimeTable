@@ -10,12 +10,19 @@ const LEAD_OPTIONS = [0, 5, 10, 15, 20, 30, 45, 60];
 const FORM_FIELDS = [
     'title', 'teacher', 'location', 'day_of_week', 'period_no',
     'start_time', 'end_time', 'week_type', 'color', 'note', 'remind', 'lead_minutes',
+    'course_mode', 'effect_start', 'effect_end',
     'scope_key',
 ];
 const WEEK_TYPES = [
     { key: 'all', name: '每周' },
     { key: 'odd', name: '仅单周' },
     { key: 'even', name: '仅双周' },
+];
+// 生效范围：整学期（默认，兼容老数据）、仅单次、日期范围
+const COURSE_MODES = [
+    { key: 'term', name: '整个学期' },
+    { key: 'once', name: '仅单次' },
+    { key: 'range', name: '日期范围' },
 ];
 
 // 时间按「小时 / 分钟」两列选择，不再要求用户手工输入冒号。
@@ -71,8 +78,12 @@ function emptyForm() {
         week_type: 'all',
         color: 'blue',
         note: '',
-        remind: true,
+        // 用户要求：提醒默认关闭，需用户主动开启
+        remind: false,
         lead_minutes: 15,
+        course_mode: 'term',
+        effect_start: '',
+        effect_end: '',
         scope_key: '',
     };
 }
@@ -92,6 +103,8 @@ Page({
         periodNames: [],
         periodIndex: 0,
         weekTypes: WEEK_TYPES,
+        courseModes: COURSE_MODES,
+        modeIndex: 0,
         colors: COURSE_COLORS,
         leadOptions: LEAD_OPTIONS.slice(),
         leadLabels: LEAD_OPTIONS.map(value => value === 0 ? '上课时提醒' : '提前 ' + value + ' 分钟'),
@@ -245,6 +258,7 @@ Page({
         form.note = String(form.note || '').slice(0, NOTE_MAX_LENGTH);
         const colors = COURSE_COLORS.map(item => Object.assign({}, item, { selected: item.key === form.color }));
         const weekTypes = WEEK_TYPES.map(item => Object.assign({}, item, { selected: item.key === form.week_type }));
+        const modeIndex = Math.max(0, COURSE_MODES.findIndex(item => item.key === form.course_mode));
         const foundIndex = periods.findIndex(item => Number(item.sort_no) === Number(form.period_no));
         this.setData(Object.assign({
             loading: false,
@@ -256,6 +270,7 @@ Page({
             periodIndex: Number(form.period_no) > 0 && foundIndex >= 0 ? foundIndex + 1 : 0,
             colors: colors,
             weekTypes: weekTypes,
+            modeIndex: modeIndex,
             leadOptions: leadOptions,
             leadLabels: leadOptions.map(value => value === 0 ? '上课时提醒' : '提前 ' + value + ' 分钟'),
             leadIndex: leadIndex,
@@ -365,6 +380,28 @@ Page({
         });
     },
 
+    onModeChange(event) {
+        const index = Number(event.detail.value) || 0;
+        const mode = COURSE_MODES[index] || COURSE_MODES[0];
+        const form = Object.assign({}, this.data.form, { course_mode: mode.key });
+        // 仅单次：起止日期收敛为同一天，避免只填一个日期的歧义
+        if (mode.key === 'once' && !form.effect_start) form.effect_start = S.formatDate(new Date());
+        if (mode.key === 'once') form.effect_end = form.effect_start;
+        if (mode.key === 'range' && !form.effect_end) form.effect_end = form.effect_start;
+        this.setData({ modeIndex: index, form: form, errorText: '' });
+    },
+
+    // 起始 / 结束日期选择：date 模式返回 YYYY-MM-DD；单次模式下两端联动
+    onEffectDateChange(event) {
+        const field = event.currentTarget.dataset.field;
+        if (field !== 'effect_start' && field !== 'effect_end') return;
+        const picked = S.parseDate(event.detail.value);
+        const value = picked ? S.formatDate(picked) : '';
+        const form = Object.assign({}, this.data.form, { [field]: value });
+        if (form.course_mode === 'once') form.effect_end = value;
+        this.setData({ form: form, errorText: '' });
+    },
+
     onRemindChange(event) {
         this.setData({ form: Object.assign({}, this.data.form, { remind: event.detail.value }) });
     },
@@ -384,6 +421,11 @@ Page({
         if (!S.isValidTime(form.end_time)) return '结束时间无效，请重新按小时、分钟选择';
         if (S.timeToMinutes(form.end_time) <= S.timeToMinutes(form.start_time)) {
             return '结束时间要晚于开始时间（暂不支持跨午夜课程）';
+        }
+        if (form.course_mode === 'once' || form.course_mode === 'range') {
+            if (!form.effect_start) return '请选择开始日期';
+            if (form.course_mode === 'range' && !form.effect_end) return '请选择结束日期';
+            if (form.effect_end && form.effect_end < form.effect_start) return '结束日期不能早于开始日期';
         }
         if (this.data.scopeEmpty) return '请先添加孩子 / 班级，再录入课程';
         if (this.data.scopePickerVisible && !this.data.scopeKey) {
@@ -417,6 +459,12 @@ Page({
         // 保存前收敛到该节次的标准时间，避免同一时段被算成两节课。
         const finalForm = S.snapCourseToPeriods(form, this.data.periods);
         const aligned = finalForm.start_time !== form.start_time || finalForm.end_time !== form.end_time;
+        // 单次 / 日期范围课程的「星期」必须由生效日期推导，否则日期和星期不一致会导致
+        // 课程在课表格子里永远排不进去。整学期课程保持用户手选的星期不变。
+        if (finalForm.course_mode === 'once' || finalForm.course_mode === 'range') {
+            const dayDate = S.parseDate(finalForm.effect_start);
+            if (dayDate) finalForm.day_of_week = S.dayOfWeek(dayDate);
+        }
         // 冲突比对按「表单选定的归属」进行：老师看全部班级时，
         // 也要跟目标班级里已有的课比，不能只跟当前视图里的课比。
         const targetScope = this.data.scopePickerVisible

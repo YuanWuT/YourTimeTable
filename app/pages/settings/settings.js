@@ -74,6 +74,7 @@ Page({
         subscribeStatus: '未开启',
         courseCount: 0,
         calendarBusy: false,
+        calendarConfirm: false,
         periodCountOptions: PERIOD_COUNT_OPTIONS,
         periodCountLabels: PERIOD_COUNT_OPTIONS.map(n => n + ' 节'),
         periodCountIndex: 3,
@@ -460,22 +461,21 @@ Page({
         wx.showToast({ title: result.data.allAccepted ? '订阅消息已开启' : '部分模板未授权', icon: 'none' });
     },
 
-    async syncCalendar() {
+    syncCalendar() {
         if (this.data.calendarBusy) return;
-        // 日历 API 每次调用都会「新建」事件，没有去重能力；先确认，避免用户
-        // 反复点同步后系统日历里堆出一堆重复提醒。
-        const confirmed = await new Promise((resolve) => {
-            wx.showModal({
-                title: '写入手机日历？',
-                content: '会在系统日历新建上课提醒。重复同步可能产生重复事件，建议只在课表有较大变动时同步一次。',
-                confirmText: '开始同步',
-                cancelText: '再想想',
-                success: res => resolve(Boolean(res.confirm)),
-                fail: () => resolve(false),
-            });
-        });
-        if (!confirmed) return;
-        this.setData({ calendarBusy: true });
+        // 日历 API 必须「仅在点击行为时调用」。用页面内确认态代替 wx.showModal 的
+        // await 回调：确认按钮的 tap 本身就是一次用户点击，能落在同步调用栈里。
+        // showModal 的 success 是异步回调，在其中调用日历 API 会被微信拒绝。
+        this.setData({ calendarConfirm: true });
+    },
+
+    cancelCalendar() {
+        this.setData({ calendarConfirm: false });
+    },
+
+    async confirmCalendar() {
+        if (this.data.calendarBusy) return;
+        this.setData({ calendarConfirm: false, calendarBusy: true });
         // leadIndex 可能指向 load 时动态补进的非标准提前量（如 12 分钟），
         // 必须用当前展示的 leadOptions 取值，不能用固定的 LEAD_OPTIONS。
         const leadOptions = this.data.leadOptions || LEAD_OPTIONS;

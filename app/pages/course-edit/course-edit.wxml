@@ -119,6 +119,28 @@
                           data-key="{{item.key}}" bindtap="onWeekType">{{item.name}}</view>
                 </view>
             </view>
+
+            <view class="field">
+                <text class="field-label">生效范围</text>
+                <picker mode="selector" range="{{courseModes}}" range-key="name" value="{{modeIndex}}" bindchange="onModeChange">
+                    <view class="picker-value">{{courseModes[modeIndex].name}} <text class="picker-arrow">›</text></view>
+                </picker>
+                <text class="time-hint">整个学期按周重复；仅单次 / 日期范围按下面的日期生效</text>
+            </view>
+            <block wx:if="{{form.course_mode === 'once' || form.course_mode === 'range'}}">
+                <view class="field">
+                    <text class="field-label">{{form.course_mode === 'once' ? '上课日期' : '开始日期'}}</text>
+                    <picker mode="date" value="{{form.effect_start}}" data-field="effect_start" bindchange="onEffectDateChange">
+                        <view class="picker-value">{{form.effect_start || '请选择日期'}} <text class="picker-arrow">›</text></view>
+                    </picker>
+                </view>
+                <view wx:if="{{form.course_mode === 'range'}}" class="field">
+                    <text class="field-label">结束日期</text>
+                    <picker mode="date" value="{{form.effect_end}}" data-field="effect_end" bindchange="onEffectDateChange">
+                        <view class="picker-value">{{form.effect_end || '请选择日期'}} <text class="picker-arrow">›</text></view>
+                    </picker>
+                </view>
+            </block>
         </view>
 
         <view class="card">

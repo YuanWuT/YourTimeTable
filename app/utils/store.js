@@ -9,8 +9,13 @@ const scopes = require('./scopes');
 const COURSE_COLUMNS = [
     'id', 'title', 'teacher', 'location', 'day_of_week', 'period_no',
     'start_time', 'end_time', 'week_type', 'color', 'note', 'remind',
-    'lead_minutes', 'role', 'scope_key', 'deleted', 'deleted_at', 'created_at', 'updated_at',
+    'lead_minutes', 'role', 'scope_key', 'course_mode', 'effect_start', 'effect_end',
+    'deleted', 'deleted_at', 'created_at', 'updated_at',
 ];
+// 分享快照表列
+const SHARE_COLUMNS = ['id', 'owner_id', 'owner_name', 'title', 'payload', 'course_count', 'expires_at', 'created_at'];
+// 课程生效模式：term 整学期（默认，兼容所有老数据）、once 仅单次、range 日期范围
+const COURSE_MODES = ['term', 'once', 'range'];
 const PERIOD_COLUMNS = ['id', 'sort_no', 'label', 'start_time', 'end_time'];
 const IMPORT_COLUMNS = ['id', 'source', 'file_name', 'storage_path', 'row_count', 'created_at'];
 
@@ -55,6 +60,17 @@ const ROLE_KEYS = ['student', 'parent', 'teacher'];
 const WEEK_TYPES = ['all', 'odd', 'even'];
 const COLOR_KEYS = ['blue', 'cyan', 'violet', 'amber', 'rose', 'green'];
 
+// 日期统一存 YYYY-MM-DD。非法值一律存空串，避免云端出现脏日期影响排课。
+function normalizeDateText(value) {
+    const match = String(value === undefined || value === null ? '' : value).match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (!match) return '';
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    if (m < 1 || m > 12 || d < 1 || d > 31) return '';
+    return match[1] + '-' + (m < 10 ? '0' + m : m) + '-' + (d < 10 ? '0' + d : d);
+}
+
 function courseToRow(course) {
     const row = {};
     const c = course || {};
@@ -70,6 +86,9 @@ function courseToRow(course) {
     if (c.note !== undefined) row.note = text(c.note, '', NOTE_MAX_LENGTH);
     if (c.remind !== undefined) row.remind = Boolean(c.remind);
     if (c.lead_minutes !== undefined) row.lead_minutes = int(c.lead_minutes, 0, 180, 15);
+    if (c.course_mode !== undefined) row.course_mode = COURSE_MODES.indexOf(c.course_mode) >= 0 ? c.course_mode : 'term';
+    if (c.effect_start !== undefined) row.effect_start = normalizeDateText(c.effect_start);
+    if (c.effect_end !== undefined) row.effect_end = normalizeDateText(c.effect_end);
     if (c.role !== undefined) row.role = ROLE_KEYS.indexOf(c.role) >= 0 ? c.role : 'student';
     if (c.scope_key !== undefined) row.scope_key = text(c.scope_key, '', 40);
     if (c.deleted !== undefined) row.deleted = Boolean(c.deleted);
@@ -92,8 +111,13 @@ function courseFromRow(row) {
         week_type: WEEK_TYPES.indexOf(r.week_type) >= 0 ? r.week_type : 'all',
         color: COLOR_KEYS.indexOf(r.color) >= 0 ? r.color : 'blue',
         note: r.note || '',
-        remind: r.remind !== false,
+        // 用户要求：提醒默认关闭。老数据没有该列时 remind 为 undefined，
+        // 必须视为 false；只有显式为 true 才打开，避免升级后老课表突然开始提醒。
+        remind: r.remind === true,
         lead_minutes: int(r.lead_minutes, 0, 180, 15),
+        course_mode: COURSE_MODES.indexOf(r.course_mode) >= 0 ? r.course_mode : 'term',
+        effect_start: normalizeDateText(r.effect_start),
+        effect_end: normalizeDateText(r.effect_end),
         role: ROLE_KEYS.indexOf(r.role) >= 0 ? r.role : 'student',
         scope_key: text(r.scope_key, '', 40),
         deleted: r.deleted === true,
@@ -165,7 +189,8 @@ function settingsFromRow(row) {
         avatar_url: r.avatar_url || '',
         term_start: r.term_start || defaultTermStart(),
         parity_base: r.parity_base || '',
-        remind_enabled: r.remind_enabled !== false,
+        // 与课程级提醒一致：未显式开启的默认关闭
+        remind_enabled: r.remind_enabled === true,
         default_lead: int(r.default_lead, 0, 180, 15),
         subscribe_state: r.subscribe_state || '',
         // 孩子 / 班级配置以 JSON 字符串存云端，解析统一交给 utils/scopes.js
@@ -282,7 +307,7 @@ async function ensureSettings() {
     const current = await getSettings();
     if (current.error) return current;
     if (current.data) return current;
-    return saveSettings({ role: 'student', term_start: defaultTermStart(), remind_enabled: true, default_lead: 15 });
+    return saveSettings({ role: 'student', term_start: defaultTermStart(), remind_enabled: false, default_lead: 15 });
 }
 
 // 页面加载时先同步一次身份到全局，保证后续 listCourses / createCourse 用对角色。
@@ -423,6 +448,37 @@ async function removeCourses(ids) {
             let count = 0;
             for (let i = 0; i < list.length; i += 1) {
                 const one = await coursesAccess.update(list[i], { deleted: true, deleted_at: stamp }, guard);
+                if (one.error) return one;
+                count += 1;
+            }
+            return ok(count);
+        }
+        const result = await applyGuard(builder.in('id', list), guard).select('id');
+        if (result.error) return fail(result.error);
+        return ok((result.data || []).length);
+    } catch (error) {
+        return fail(clientError(error));
+    }
+}
+
+// 批量开关课程提醒。只改 remind 一个字段，带当前身份 guard，
+// 切身份 / 切归属后在途的请求不会误改别的角色或班级。
+async function setCoursesRemind(ids, enabled) {
+    const list = (ids || [])
+        .map(id => {
+            const n = Number(id);
+            return Number.isFinite(n) && String(n) === String(id) ? n : id;
+        })
+        .filter(id => id !== undefined && id !== null && String(id).trim() !== '');
+    if (list.length === 0) return ok(0);
+    try {
+        const patch = { remind: Boolean(enabled), updated_at: new Date().toISOString() };
+        const guard = courseGuard(null, false);
+        const builder = cloud.database.from('courses').update(patch);
+        if (typeof builder.in !== 'function') {
+            let count = 0;
+            for (let i = 0; i < list.length; i += 1) {
+                const one = await coursesAccess.update(list[i], patch, guard);
                 if (one.error) return one;
                 count += 1;
             }
@@ -830,6 +886,90 @@ async function uploadImportFile(tempPath, extension, contentType, session) {
     }
 }
 
+// ---------- 课程分享快照 ----------
+// 分享的是课程「模板」：只保留业务字段，去掉 id / 归属 / 删除标记，
+// 好友导入时写入自己的身份与归属，不会带过来原作者的孩子 / 班级信息。
+function sharePayload(courses) {
+    return (courses || [])
+        .filter(course => course && !course.deleted)
+        .map(course => {
+            const row = courseToRow(course);
+            delete row.role;
+            delete row.scope_key;
+            delete row.deleted;
+            delete row.deleted_at;
+            delete row.updated_at;
+            // 提醒属于个人偏好，不作为模板内容传给好友
+            delete row.remind;
+            delete row.lead_minutes;
+            return row;
+        })
+        .filter(row => row.title);
+}
+
+function makeShareToken() {
+    const bytes = new Uint8Array(16);
+    if (typeof wx !== 'undefined' && wx.getRandomValues) {
+        wx.getRandomValues({ length: 16, success: res => res.randomValues.forEach((v, i) => { bytes[i] = v; }) });
+    }
+    for (let i = 0; i < bytes.length; i += 1) {
+        if (!bytes[i]) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.prototype.slice.call(bytes).map(b => (b + 256).toString(36).padStart(2, '0')).join('');
+}
+
+// 创建分享快照，返回 token（用于拼分享路径）。默认 30 天有效。
+async function createCourseShare(courses, title, session) {
+    try {
+        if (!session || !session.user || !session.user.id) {
+            return fail({ code: 'UNAUTHENTICATED', message: '请先登录后再分享' });
+        }
+        const payload = sharePayload(courses);
+        if (payload.length === 0) return fail({ code: 'EMPTY', message: '没有可分享的课程' });
+        const id = makeShareToken();
+        const expires = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
+        const result = await cloud.database.from('course_shares').insert({
+            id: id,
+            owner_name: session.user.name || '',
+            title: String(title || '课程表模板').slice(0, 60),
+            payload: JSON.stringify(payload),
+            course_count: payload.length,
+            expires_at: expires,
+        }).select(SHARE_COLUMNS.join(','));
+        if (result.error) return fail(result.error);
+        return ok({ token: id, count: payload.length });
+    } catch (error) {
+        return fail(clientError(error));
+    }
+}
+
+// 读取分享快照。RLS 只允许读未过期的行，这里再校验一次防止脏数据。
+async function getCourseShare(token) {
+    try {
+        const key = String(token || '').trim();
+        if (!/^[0-9a-z]{20,40}$/.test(key)) return fail({ code: 'INVALID_TOKEN', message: '分享链接无效' });
+        const result = await cloud.database.from('course_shares')
+            .select(SHARE_COLUMNS.join(','))
+            .eq('id', key);
+        if (result && result.error) return fail(result.error);
+        const rows = Array.isArray(result && result.data) ? result.data : [];
+        const row = rows[0];
+        if (!row) return fail({ code: 'NOT_FOUND', message: '分享已失效或已被作者删除' });
+        let payload = [];
+        try { payload = JSON.parse(row.payload || '[]'); } catch (e) { payload = []; }
+        const courses = (Array.isArray(payload) ? payload : []).map(item => courseFromRow(item));
+        return ok({
+            token: row.id,
+            title: row.title,
+            ownerName: row.owner_name || '',
+            count: courses.length,
+            courses: courses,
+        });
+    } catch (error) {
+        return fail(clientError(error));
+    }
+}
+
 module.exports = {
     courseToRow,
     courseFromRow,
@@ -846,6 +986,7 @@ module.exports = {
     updateCourse,
     removeCourse,
     removeCourses,
+    setCoursesRemind,
     removeCoursesByScope,
     restoreCoursesByScope,
     restoreCourse,
@@ -857,6 +998,8 @@ module.exports = {
     createImport,
     listImports,
     uploadImportFile,
+    createCourseShare,
+    getCourseShare,
     exportAllData,
     deleteAllData,
 };

@@ -530,7 +530,8 @@ Page({
             week_type: item.week_type,
             color: item.color,
             note: item.note,
-            remind: true,
+            // 用户要求：提醒默认关闭，导入的课程也不默认开提醒
+            remind: false,
             lead_minutes: 15,
             scope_key: this.data.scopeKey || '',
         }));

@@ -1,0 +1,135 @@
+.share-page {
+    padding-top: 24rpx;
+}
+
+.card {
+    background: #fff;
+    border-radius: 20rpx;
+    padding: 24rpx 26rpx;
+    margin-bottom: 20rpx;
+    box-shadow: 0 4rpx 20rpx rgba(20, 40, 80, 0.06);
+}
+
+.share-head {
+    display: flex;
+    flex-direction: column;
+}
+
+.share-kicker {
+    font-size: 24rpx;
+    color: #8a94a6;
+}
+
+.share-title {
+    font-size: 34rpx;
+    font-weight: 700;
+    color: #1c2333;
+    margin-top: 8rpx;
+}
+
+.share-owner {
+    font-size: 24rpx;
+    color: #2f6bed;
+    margin-top: 6rpx;
+}
+
+.share-desc {
+    font-size: 24rpx;
+    color: #6b7486;
+    line-height: 1.6;
+    margin-top: 10rpx;
+}
+
+.head-seg {
+    margin-top: 18rpx;
+}
+
+.course-item {
+    padding: 20rpx 24rpx;
+}
+
+.course-title {
+    font-size: 29rpx;
+    font-weight: 600;
+    color: #1c2333;
+}
+
+.course-time {
+    font-size: 25rpx;
+    color: #2f6bed;
+}
+
+.course-meta {
+    display: block;
+    font-size: 24rpx;
+    color: #6b7486;
+    margin-top: 8rpx;
+}
+
+.course-tag {
+    display: inline-block;
+    font-size: 22rpx;
+    color: #9b6200;
+    background: #fff2dc;
+    border-radius: 8rpx;
+    padding: 4rpx 12rpx;
+    margin-top: 10rpx;
+}
+
+.week-preview {
+    display: flex;
+    flex-direction: column;
+}
+
+.week-day {
+    display: flex;
+    flex-direction: row;
+    border-bottom: 2rpx solid #f0f2f6;
+    padding: 12rpx 0;
+}
+
+.week-day-name {
+    width: 90rpx;
+    font-size: 24rpx;
+    color: #6b7486;
+    flex-shrink: 0;
+}
+
+.week-cell {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.week-chip {
+    font-size: 24rpx;
+    color: #1c2333;
+    background: #eef3ff;
+    border-radius: 8rpx;
+    padding: 6rpx 10rpx;
+    margin-bottom: 6rpx;
+}
+
+.error-card {
+    background: #fff3f1;
+    border: 2rpx solid #ffd9d2;
+    border-radius: 20rpx;
+    padding: 24rpx 26rpx;
+    margin-bottom: 20rpx;
+}
+
+.error-desc {
+    font-size: 26rpx;
+    color: #b94c37;
+    line-height: 1.6;
+}
+
+.error-actions {
+    display: flex;
+    gap: 16rpx;
+    margin-top: 18rpx;
+}
+
+.bar-cancel {
+    width: 200rpx;
+}

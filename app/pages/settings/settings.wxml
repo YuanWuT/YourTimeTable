@@ -108,6 +108,13 @@
                 </view>
                 <button class="ghost-btn remind-btn" loading="{{calendarBusy}}" disabled="{{calendarBusy}}" bindtap="syncCalendar">同步日历</button>
             </view>
+            <view wx:if="{{calendarConfirm}}" class="calendar-confirm">
+                <text class="confirm-desc">会在系统日历新建上课提醒。重复同步会产生重复事件，建议只在课表变动较大时同步一次。</text>
+                <view class="confirm-actions row">
+                    <button class="plain-btn grow" bindtap="cancelCalendar">取消</button>
+                    <button class="primary-btn grow" bindtap="confirmCalendar">确认写入</button>
+                </view>
+            </view>
 
             <view class="notice-box">
                 <text class="notice-title">关于微信通知</text>
