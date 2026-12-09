@@ -112,7 +112,24 @@ Page({
         }
         const owner = (this.data.ownerName || '').trim();
         const title = (this.data.title || '').trim();
-        const fallback = owner ? owner + '的课程表' : (title || '好友的课程表');
+        const base = owner ? owner + '的课程表' : (title || '好友的课程表');
+        // 默认名带上节数与日期，解决列表里多份都叫「XX的课程表」分不清的问题。
+        const count = (this.localCourses || []).length;
+        const now = new Date();
+        const stamp = String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+        const suffix = ' · ' + count + '节 · ' + stamp;
+        // 预留序号空间，保证加 (2)/(3) 后仍不超 40 字
+        const baseText = base.slice(0, Math.max(1, 40 - suffix.length - 5));
+        let fallback = baseText + suffix;
+        // 同一天存多份同名时加序号，避免列表里出现完全一样的名字
+        const existing = store.listReferences();
+        const names = (existing && !existing.error && existing.data)
+            ? existing.data.map(item => item && item.name) : [];
+        let n = 2;
+        while (names.indexOf(fallback) >= 0) {
+            fallback = baseText + suffix + '(' + n + ')';
+            n += 1;
+        }
         this.setData({
             showNameSheet: true,
             nameDraft: '',
@@ -246,15 +263,36 @@ Page({
             content: '「' + name + '」只保存在本机，不会影响你自己的课表。点击「知道了」打开这份参考课表。',
             showCancel: false,
             confirmText: '知道了',
-            success: () => {
-                const url = '/pages/references/references' + (savedId ? '?id=' + encodeURIComponent(savedId) : '');
-                wx.navigateTo({ url: url });
-            },
+            success: () => this.openReferences(savedId),
+        });
+    },
+
+    // 从分享页进入参考课表时，必须把分享落地页从页面栈里替换掉。
+    // 否则：参考详情 → 返回 → 参考列表 → 左上角 → 又回到分享页 → 再返回才到课表，
+    // 用户要多点两次。用 redirectTo 后栈里只剩 tab 首页 + 参考页，
+    // 参考页左上角返回即可直达自己的课表。
+    // 若栈里没有首页 tab（用户直接从分享卡片冷启动进入），先切回首页重建栈，
+    // 再压入参考页，保证返回始终有落点。
+    openReferences(savedId) {
+        const url = '/pages/references/references' + (savedId ? '?id=' + encodeURIComponent(savedId) : '');
+        const pages = getCurrentPages ? getCurrentPages() : [];
+        const homeIndex = (pages || []).findIndex(item => item && item.route === 'pages/index/index');
+        if (homeIndex >= 0 && homeIndex === pages.length - 2) {
+            // 首页恰好在分享页下面：直接替换分享页，无 tab 切换闪烁。
+            wx.redirectTo({ url: url });
+            return;
+        }
+        // 分享卡片冷启动进来时栈里没有首页（或首页不在紧邻位置）：
+        // 先切回首页重建栈，再压入参考页，保证参考页左上角返回直达课表。
+        wx.switchTab({
+            url: '/pages/index/index',
+            success: () => wx.navigateTo({ url: url }),
+            fail: () => wx.reLaunch({ url: '/pages/index/index' }),
         });
     },
 
     goReferences() {
-        wx.navigateTo({ url: '/pages/references/references' });
+        this.openReferences('');
     },
 
     goHome() {

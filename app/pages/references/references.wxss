@@ -115,8 +115,29 @@
 
 .back-btn {
     font-size: 26rpx;
-    color: #2f6bed;
+    color: #5a6478;
     padding: 8rpx 12rpx;
+}
+
+.detail-nav {
+    gap: 6rpx;
+    flex: none;
+}
+
+.home-btn {
+    font-size: 26rpx;
+    color: #2f6bed;
+    font-weight: 600;
+    padding: 8rpx 12rpx;
+    background: #eaf1ff;
+    border-radius: 10rpx;
+}
+
+.home-link {
+    font-size: 24rpx;
+    color: #2f6bed;
+    font-weight: 600;
+    padding: 6rpx 4rpx;
 }
 
 .detail-actions {

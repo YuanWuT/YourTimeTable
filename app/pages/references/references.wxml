@@ -14,7 +14,10 @@
                     <text class="detail-name">{{detail.name}}</text>
                     <text wx:if="{{detail.ownerName}}" class="detail-owner">来自 {{detail.ownerName}} · 仅本机查看</text>
                 </view>
-                <text class="back-btn" bindtap="closeDetail">返回</text>
+                <view class="detail-nav row">
+                    <text class="back-btn" bindtap="closeDetail">返回列表</text>
+                    <text class="home-btn" bindtap="goHome">回到我的课表</text>
+                </view>
             </view>
             <view class="detail-actions row">
                 <button class="plain-btn grow" bindtap="startRename">改备注</button>
@@ -85,7 +88,10 @@
     <!-- 列表 -->
     <block wx:else>
         <view class="intro-card card">
-            <text class="intro-title">我的参考课表</text>
+            <view class="row-between">
+                <text class="intro-title">我的参考课表</text>
+                <text class="home-link" bindtap="goHome">回到我的课表 ›</text>
+            </view>
             <text class="intro-desc">好友分享给你、选择「存为参考」的课表会保存在这里。它只在本机查看，不会并入你自己的课表，也不会覆盖任何课程。</text>
         </view>
 
