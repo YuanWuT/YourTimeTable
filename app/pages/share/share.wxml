@@ -1,4 +1,20 @@
 <view class="page page-safe share-page">
+    <!-- 存为参考：页面内输入弹层。说明文字固定展示，输入框用 placeholder，
+         用户输入时不会出现「要先逐字删掉说明」的问题 -->
+    <view wx:if="{{showNameSheet}}" class="sheet-mask" catchtap="noop">
+        <view class="sheet-card" catchtap="noop">
+            <text class="sheet-title">保存为参考课表</text>
+            <text class="sheet-desc">会单独保存一份查看副本，不会并入或覆盖你自己的课表。可以添加备注名，方便以后查找。</text>
+            <input class="sheet-input" value="{{nameDraft}}" bindinput="onNameInput"
+                   maxlength="40" placeholder="可以添加备注，例如「辰辰的课程表」"
+                   placeholder-class="sheet-placeholder" />
+            <text class="sheet-hint">不填备注时，默认保存为「{{nameDefault}}」</text>
+            <view class="sheet-actions row">
+                <button class="plain-btn grow" bindtap="closeNameSheet">取消</button>
+                <button class="primary-btn grow" loading="{{savingRef}}" disabled="{{savingRef}}" bindtap="saveAsReference">保存</button>
+            </view>
+        </view>
+    </view>
     <block wx:if="{{authState === 'checking' || loading}}">
         <view class="loading-box">
             <view class="spinner"></view>
@@ -44,22 +60,46 @@
             </block>
 
             <block wx:else>
-                <view class="card week-preview">
-                    <view wx:for="{{weekColumns}}" wx:key="key" class="week-day">
-                        <text class="week-day-name">{{item.dayName}}</text>
-                        <view wx:for="{{item.cells}}" wx:for-item="cell" wx:key="key" class="week-cell">
-                            <text wx:for="{{cell.courses}}" wx:for-item="course" wx:key="id" class="week-chip">{{course.title}}</text>
+                <view class="grid-card">
+                    <view class="time-rail">
+                        <view class="rail-head"><text>时间</text></view>
+                        <view wx:for="{{timeRail}}" wx:for-item="rail" wx:key="sort_no" class="rail-row">
+                            <text class="rail-label">{{rail.label}}</text>
+                            <text class="rail-time">{{rail.start_time}}</text>
+                            <text class="rail-time">{{rail.end_time}}</text>
                         </view>
                     </view>
+                    <scroll-view class="days-scroll" scroll-x="true">
+                        <view class="days-inner">
+                            <view wx:for="{{weekColumns}}" wx:key="key" class="day-col">
+                                <view class="day-head {{item.isToday ? 'day-head-today' : ''}}">
+                                    <text class="day-name">{{item.dayName}}</text>
+                                    <text class="day-date">{{item.dateLabel}}</text>
+                                </view>
+                                <view wx:for="{{item.cells}}" wx:for-item="cell" wx:key="key" class="grid-cell">
+                                    <view wx:for="{{cell.courses}}" wx:for-item="course" wx:key="id"
+                                          class="course-chip"
+                                          style="background:{{course.bg}};color:{{course.fg}};border-left:6rpx solid {{course.solid}}">
+                                        <text class="chip-title">{{course.title}}</text>
+                                        <text class="chip-time">{{course.chipTimeText}}</text>
+                                        <text class="chip-place">{{course.locationText}}</text>
+                                        <text wx:if="{{course.chipExtraText}}" class="chip-extra">{{course.chipExtraText}}</text>
+                                    </view>
+                                </view>
+                            </view>
+                        </view>
+                    </scroll-view>
                 </view>
+                <text class="week-tip">按你当前的作息节次展示 · 左右滑动查看每天</text>
             </block>
 
             <view class="bottom-bar-spacer"></view>
             <view class="bottom-bar-wrap">
                 <view class="bottom-bar row">
-                    <button class="plain-btn bar-cancel" bindtap="goHome">取消</button>
-                    <button class="primary-btn grow" loading="{{importing}}" disabled="{{importing}}" bindtap="importCourses">导入到我的课表</button>
+                    <button class="plain-btn ref-btn" bindtap="chooseImport" data-mode="reference">存为参考</button>
+                    <button class="primary-btn grow" loading="{{importing}}" disabled="{{importing}}" bindtap="chooseImport" data-mode="merge">并入我的课表</button>
                 </view>
+                <view class="bar-link" bindtap="goReferences">我保存的参考课表 ›</view>
             </view>
         </block>
     </block>

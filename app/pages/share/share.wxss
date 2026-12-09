@@ -76,38 +76,158 @@
     margin-top: 10rpx;
 }
 
-.week-preview {
+/* 周视图：与首页一致的课程表样式（时间轴 + 7 天列 + 完整课程卡片） */
+.grid-card {
+    display: flex;
+    background: #ffffff;
+    border: 2rpx solid #e8ecf3;
+    border-radius: 24rpx;
+    overflow: hidden;
+}
+
+.time-rail {
+    width: 112rpx;
+    flex: none;
+    background: #fafbfe;
+    border-right: 2rpx solid #e8ecf3;
+}
+
+.rail-head {
+    height: 88rpx;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22rpx;
+    color: #8a94a6;
+    border-bottom: 2rpx solid #e8ecf3;
+}
+
+.rail-row {
+    position: relative;
+    height: 136rpx;
     display: flex;
     flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-bottom: 2rpx solid #e8ecf3;
 }
 
-.week-day {
-    display: flex;
-    flex-direction: row;
-    border-bottom: 2rpx solid #f0f2f6;
-    padding: 12rpx 0;
+.rail-label {
+    font-size: 21rpx;
+    color: #5a6478;
+    margin-bottom: 4rpx;
 }
 
-.week-day-name {
-    width: 90rpx;
-    font-size: 24rpx;
-    color: #6b7486;
-    flex-shrink: 0;
+.rail-time {
+    font-size: 19rpx;
+    color: #8a94a6;
+    line-height: 1.35;
 }
 
-.week-cell {
+.days-scroll {
     flex: 1;
-    display: flex;
-    flex-direction: column;
+    min-width: 0;
+    white-space: nowrap;
 }
 
-.week-chip {
-    font-size: 24rpx;
-    color: #1c2333;
-    background: #eef3ff;
-    border-radius: 8rpx;
+.days-inner {
+    display: inline-flex;
+}
+
+.day-col {
+    display: inline-block;
+    width: 208rpx;
+    vertical-align: top;
+    border-right: 2rpx solid #e8ecf3;
+}
+
+.day-head {
+    height: 88rpx;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-bottom: 2rpx solid #e8ecf3;
+    background: #ffffff;
+}
+
+.day-head-today {
+    background: #eaf1ff;
+}
+
+.day-name {
+    font-size: 25rpx;
+    font-weight: 600;
+    color: #1b2437;
+}
+
+.day-head-today .day-name {
+    color: #2f6bed;
+}
+
+.day-date {
+    font-size: 20rpx;
+    color: #8a94a6;
+    margin-top: 2rpx;
+}
+
+.grid-cell {
+    height: 136rpx;
+    padding: 6rpx;
+    border-bottom: 2rpx solid #e8ecf3;
+    overflow: hidden;
+}
+
+.course-chip {
+    position: relative;
+    display: flex;
+    flex-direction: column;
     padding: 6rpx 10rpx;
     margin-bottom: 6rpx;
+    border-radius: 10rpx;
+    overflow: hidden;
+}
+
+.chip-title {
+    font-size: 22rpx;
+    font-weight: 700;
+    line-height: 1.3;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.chip-time {
+    font-size: 18rpx;
+    margin-top: 2rpx;
+    opacity: 0.9;
+}
+
+.chip-place {
+    font-size: 18rpx;
+    margin-top: 2rpx;
+    opacity: 0.8;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.chip-extra {
+    font-size: 17rpx;
+    margin-top: 2rpx;
+    opacity: 0.78;
+    line-height: 1.25;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.week-tip {
+    display: block;
+    font-size: 22rpx;
+    color: #8a94a6;
+    text-align: center;
+    margin: 16rpx 0 4rpx;
 }
 
 .error-card {
@@ -132,4 +252,86 @@
 
 .bar-cancel {
     width: 200rpx;
+}
+
+.ref-btn {
+    width: 190rpx;
+    flex: none;
+}
+
+.bar-link {
+    text-align: center;
+    font-size: 24rpx;
+    color: #2f6bed;
+    padding: 20rpx 0 8rpx;
+}
+
+/* 存为参考的备注输入弹层：说明文字与输入框分离，placeholder 输入即消失 */
+.sheet-mask {
+    position: fixed;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    background: rgba(20, 26, 40, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+
+.sheet-card {
+    width: 620rpx;
+    padding: 36rpx 32rpx 30rpx;
+    background: #ffffff;
+    border-radius: 24rpx;
+    box-shadow: 0 12rpx 40rpx rgba(20, 26, 40, 0.18);
+}
+
+.sheet-title {
+    display: block;
+    font-size: 32rpx;
+    font-weight: 600;
+    color: #1c2333;
+    text-align: center;
+}
+
+.sheet-desc {
+    display: block;
+    margin: 20rpx 0 24rpx;
+    padding: 18rpx 20rpx;
+    background: #f7f9fd;
+    border-radius: 14rpx;
+    font-size: 25rpx;
+    color: #6b7486;
+    line-height: 1.6;
+}
+
+.sheet-input {
+    width: 100%;
+    height: 84rpx;
+    padding: 0 22rpx;
+    box-sizing: border-box;
+    background: #f7f9fd;
+    border: 2rpx solid #e8ecf3;
+    border-radius: 14rpx;
+    font-size: 27rpx;
+    color: #1c2333;
+}
+
+.sheet-placeholder {
+    color: #a1a9b8;
+}
+
+.sheet-hint {
+    display: block;
+    margin-top: 12rpx;
+    font-size: 22rpx;
+    color: #8a94a6;
+    line-height: 1.5;
+}
+
+.sheet-actions {
+    gap: 16rpx;
+    margin-top: 28rpx;
 }

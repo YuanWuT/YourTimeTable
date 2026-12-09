@@ -9,7 +9,8 @@
     "pages/recycle/recycle",
     "pages/imports/imports",
     "pages/scopes/scopes",
-    "pages/share/share"
+    "pages/share/share",
+    "pages/references/references"
   ],
   "window": {
     "navigationBarTitleText": "你的课程表",

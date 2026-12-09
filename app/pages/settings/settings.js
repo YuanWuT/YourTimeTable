@@ -81,6 +81,10 @@ Page({
         periodCountLabels: PERIOD_COUNT_OPTIONS.map(n => n + ' 节'),
         periodCountIndex: 3,
         timeRange: TIME_RANGE,
+        // 课程时间不在节次内时，给出可直接应用的节次调整建议
+        periodSuggestions: [],
+        suggestionBusy: false,
+        unmatchedCount: 0,
     },
 
     onLoad(options) {
@@ -184,6 +188,8 @@ Page({
             periodCountOptions: countOptions,
             periodCountLabels: countOptions.map(n => n + ' 节'),
             periodCountIndex: Math.max(0, countOptions.indexOf(periods.length)),
+            unmatchedCount: S.unmatchedCourses(courses, periods).length,
+            periodSuggestions: S.buildPeriodSuggestions(courses, periods),
         });
         if (this.focusPeriods) {
             this.focusPeriods = false;
@@ -192,6 +198,68 @@ Page({
                     wx.pageScrollTo({ selector: '#periods-card', duration: 300 });
                 }
             }, 120);
+        }
+    },
+
+    // 节次变动后重新计算建议：应用一条后，其他建议可能已失效或不再需要
+    refreshPeriodSuggestions(periods) {
+        const slots = periods || this.data.periods || [];
+        const courses = this.courses || [];
+        this.setData({
+            unmatchedCount: S.unmatchedCourses(courses, slots).length,
+            periodSuggestions: S.buildPeriodSuggestions(courses, slots),
+        });
+    },
+
+    async applySuggestion(event) {
+        if (this.data.suggestionBusy || this.data.saving) return;
+        const index = Number(event.currentTarget.dataset.index);
+        const item = (this.data.periodSuggestions || [])[index];
+        if (!item || (item.type !== 'adjust' && item.type !== 'add')) return;
+        if (item.type === 'add' && (this.data.periods || []).length >= 16) {
+            wx.showToast({ title: '最多 16 个节次', icon: 'none' });
+            return;
+        }
+        const detail = item.type === 'add'
+            ? '新增一个节次，时间设为 ' + item.newText + '，可让 ' + item.count + ' 节课归位。课程不会被删除。'
+            : '把「' + item.periodLabel + '」从 ' + item.oldText + ' 改为 ' + item.newText
+                + '，可让 ' + item.count + ' 节课归位。课程不会被删除。'
+                + (item.hint ? '\n注意：' + item.hint + '。' : '');
+        const confirmed = await new Promise((resolve) => {
+            wx.showModal({
+                title: '应用节次调整建议？',
+                content: detail,
+                confirmText: '应用',
+                cancelText: '取消',
+                success: res => resolve(Boolean(res.confirm)),
+                fail: () => resolve(false),
+            });
+        });
+        if (!confirmed) return;
+        const periods = (this.data.periods || []).map(row => Object.assign({}, row));
+        let successText = '已调整节次';
+        if (item.type === 'add') {
+            periods.push({
+                id: null,
+                sort_no: periods.length + 1,
+                label: '第 ' + (periods.length + 1) + ' 节',
+                start_time: item.newStart,
+                end_time: item.newEnd,
+            });
+            successText = '已新增节次';
+        } else {
+            const row = periods[item.index];
+            if (!row) return;
+            periods[item.index] = Object.assign({}, row, {
+                start_time: item.newStart,
+                end_time: item.newEnd,
+            });
+        }
+        this.setData({ suggestionBusy: true });
+        try {
+            await this.persistPeriods(periods, successText);
+        } finally {
+            this.setData({ suggestionBusy: false });
         }
     },
 
@@ -343,6 +411,7 @@ Page({
             periodCountLabels: countOptions.map(n => n + ' 节'),
             periodCountIndex: Math.max(0, countOptions.indexOf(saved.length)),
         });
+        this.refreshPeriodSuggestions(saved);
         wx.showToast({ title: successText, icon: 'success' });
     },
 
@@ -434,6 +503,7 @@ Page({
             periodCountLabels: countOptions.map(n => n + ' 节'),
             periodCountIndex: Math.max(0, countOptions.indexOf(saved.length)),
         });
+        this.refreshPeriodSuggestions(saved);
         wx.showToast({ title: '作息时间已保存', icon: 'success' });
     },
 

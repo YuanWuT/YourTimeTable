@@ -75,6 +75,11 @@
                 <text class="grow">录入课程表</text>
                 <text class="menu-arrow">›</text>
             </view>
+            <view class="menu-item" bindtap="goReferences">
+                <text class="menu-icon">📚</text>
+                <text class="grow">我的参考课表{{referenceCount > 0 ? '（' + referenceCount + '）' : ''}}</text>
+                <text class="menu-arrow">›</text>
+            </view>
             <view class="menu-item" bindtap="goRecycle">
                 <text class="menu-icon">♻️</text>
                 <text class="grow">已删除的课程（可恢复）</text>

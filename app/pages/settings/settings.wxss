@@ -251,3 +251,76 @@
 .confirm-actions {
     margin-top: 16rpx;
 }
+
+/* 课程时间不在节次内时的修改建议：与首页橙色提示条保持同一视觉语言 */
+.suggest-box {
+    margin-top: 22rpx;
+    padding: 20rpx 22rpx;
+    background: #fff7e8;
+    border: 2rpx solid #ffd9a8;
+    border-radius: 18rpx;
+}
+
+.suggest-title {
+    display: block;
+    margin-bottom: 14rpx;
+    font-size: 25rpx;
+    font-weight: 600;
+    color: #8a6200;
+    line-height: 1.5;
+}
+
+.suggest-item {
+    display: flex;
+    align-items: center;
+    padding: 14rpx 0;
+    border-top: 2rpx solid #ffe9c2;
+}
+
+.suggest-item:first-of-type {
+    border-top: none;
+}
+
+.suggest-main {
+    display: block;
+    font-size: 25rpx;
+    font-weight: 600;
+    color: #6d4b00;
+    line-height: 1.5;
+}
+
+.suggest-course {
+    display: block;
+    margin-top: 4rpx;
+    font-size: 22rpx;
+    color: #a17720;
+    line-height: 1.5;
+}
+
+.suggest-hint {
+    display: block;
+    margin-top: 4rpx;
+    font-size: 21rpx;
+    color: #b94c37;
+    line-height: 1.5;
+}
+
+.suggest-btn {
+    flex: none;
+    margin-left: 12rpx;
+    padding: 0 20rpx;
+    height: 56rpx;
+    line-height: 56rpx;
+    font-size: 23rpx;
+    color: #fff;
+    background: #e8952f;
+    border-radius: 12rpx;
+}
+
+.suggest-foot {
+    display: block;
+    margin-top: 12rpx;
+    font-size: 21rpx;
+    color: #a17720;
+    line-height: 1.5;
+}

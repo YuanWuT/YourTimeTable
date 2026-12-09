@@ -34,6 +34,7 @@ Page({
         courseCount: 0,
         periodCount: 0,
         importCount: 0,
+        referenceCount: 0,
         signOutBusy: false,
         deleteBusy: false,
     },
@@ -92,6 +93,7 @@ Page({
             store.listCourses(settings.role),
             store.listPeriods(),
             store.listImports(),
+            Promise.resolve(store.listReferences()),
         ]);
         const problem = results.find(item => item && item.error);
         if (problem) {
@@ -116,6 +118,7 @@ Page({
             courseCount: (results[0].data || []).length,
             periodCount: (results[1].data || []).length,
             importCount: (results[2].data || []).length,
+            referenceCount: results[3] && !results[3].error ? (results[3].data || []).length : 0,
         });
     },
 
@@ -181,6 +184,10 @@ Page({
 
     goRecycle() {
         wx.navigateTo({ url: '/pages/recycle/recycle' });
+    },
+
+    goReferences() {
+        wx.navigateTo({ url: '/pages/references/references' });
     },
 
     goImport() {

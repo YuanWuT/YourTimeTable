@@ -33,6 +33,22 @@
             </view>
             <text class="section-sub">时间用滑动选择，改开始时间后结束时间自动顺延；新增 / 删除节次、快捷设节数会立即生效，改完时间记得点「保存作息」</text>
 
+            <view wx:if="{{periodSuggestions.length > 0}}" class="suggest-box">
+                <text class="suggest-title">发现 {{unmatchedCount}} 节课的时间不在现有节次内，建议这样改：</text>
+                <view wx:for="{{periodSuggestions}}" wx:key="key" class="suggest-item">
+                    <view class="grow">
+                        <text class="suggest-main">{{item.title}}</text>
+                        <text class="suggest-course">{{item.count}} 节课：{{item.courseText}}</text>
+                        <text wx:if="{{item.hint}}" class="suggest-hint">{{item.hint}}</text>
+                    </view>
+                    <button wx:if="{{item.type === 'adjust' || item.type === 'add'}}" class="suggest-btn"
+                            size="mini" loading="{{suggestionBusy}}"
+                            disabled="{{suggestionBusy || saving}}"
+                            data-index="{{index}}" bindtap="applySuggestion">应用</button>
+                </view>
+                <text class="suggest-foot">应用后只调整作息时间，课程不会被删除，课表会按新节次重新排布。</text>
+            </view>
+
             <view class="quick-row">
                 <text class="quick-label">快捷设节数</text>
                 <picker class="quick-picker" mode="selector" range="{{periodCountLabels}}"

@@ -256,6 +256,32 @@ function snapCourseToPeriods(course, periods, tolerance) {
     });
 }
 
+// 导入 / 分享预览时，把课程时间统一改用「当前使用者」的作息节次。
+// 分享快照里带着原作者的 start_time/end_time（例如第 4 节 12:46-13:25），
+// 若照搬进自己的课表，就会与本地节次错位、卡片被截断、显示「时间不对」。
+// 课程模板的核心是「周几第几节」，节次号才是可移植的锚点，时间以本地作息为准。
+function remapCoursesToPeriods(courses, periods) {
+    const slots = normalizePeriods(periods);
+    if (!slots.length) return (courses || []).slice();
+    return (courses || []).map(course => {
+        const c = course || {};
+        const no = Number(c.period_no || 0);
+        if (no >= 1 && no <= slots.length) {
+            const slot = slots[no - 1];
+            return Object.assign({}, c, {
+                period_no: no,
+                start_time: slot.start_time,
+                end_time: slot.end_time,
+            });
+        }
+        // 没有有效节次号（自定义时间）：完整保留原始时间，绝不篡改数据。
+        // 自定义时间是使用者设定的绝对时刻（如 20:30 晚自习），与任何节次无关；
+        // 曾按 720 分钟容差强制吸附，会把晚课改成上午节次、连提醒时间一起错，
+        // 属于数据损坏。展示层 slotIndexFor 已有就近落格兜底，卡片显示真实时间即可。
+        return Object.assign({}, c);
+    });
+}
+
 function sortCourses(list) {
     return list.slice().sort((a, b) => {
         if (a.day_of_week !== b.day_of_week) return a.day_of_week - b.day_of_week;
@@ -361,6 +387,85 @@ function unmatchedCourses(courses, periods) {
         return !slots.some(slot => start >= timeToMinutes(slot.start_time)
             && start < timeToMinutes(slot.end_time));
     });
+}
+
+// 给「时间不在现有节次内」的课程生成可直接应用的节次修改建议。
+// 优先按课程自带的 period_no 定位节次（截图场景：课程是第 4 节 10:55–11:40，
+// 但本地第 4 节被改成了 12:46–13:25，应建议把第 4 节改回去，而不是动第 3 节）。
+// 没有节次号时，优先挑当前没课、且改完不会和其他节次重叠的节次。
+function buildPeriodSuggestions(courses, periods) {
+    const slots = normalizePeriods(periods);
+    const list = courses || [];
+    const unmatched = unmatchedCourses(list, slots);
+    if (!slots.length || !unmatched.length) return [];
+
+    // 按「时间区间 + 节次号」分组，同一批课只给一条建议
+    const groups = {};
+    unmatched.forEach((course) => {
+        const start = normalizeTime(course.start_time);
+        const end = normalizeTime(course.end_time);
+        if (!start || !end || timeToMinutes(end) <= timeToMinutes(start)) return;
+        const no = Number(course.period_no || 0);
+        const targetNo = no >= 1 && no <= slots.length ? no : 0;
+        const key = start + '|' + end + '|' + targetNo;
+        if (!groups[key]) groups[key] = { start: start, end: end, targetNo: targetNo, count: 0, names: [] };
+        groups[key].count += 1;
+        if (groups[key].names.length < 3) {
+            groups[key].names.push((course.scopeName ? course.scopeName + ' · ' : '') + course.title);
+        }
+    });
+
+    // 每个节次当前命中的课程数：优先改空闲节次，避免把正在用的节次挪走
+    const usage = slots.map(slot => list.filter(course => {
+        if (!course || course.deleted) return false;
+        const start = timeToMinutes(course.start_time);
+        return start >= timeToMinutes(slot.start_time) && start < timeToMinutes(slot.end_time);
+    }).length);
+
+    const result = [];
+    Object.keys(groups).forEach((key) => {
+        const group = groups[key];
+        const sm = timeToMinutes(group.start);
+        const em = timeToMinutes(group.end);
+        const overlaps = index => slots.some((slot, i) => i !== index
+            && sm < timeToMinutes(slot.end_time) && em > timeToMinutes(slot.start_time));
+        let index = group.targetNo ? group.targetNo - 1 : -1;
+        // 指定节次改完会撞车时，退回一个不撞车且当前最空闲的节次
+        if (index < 0 || overlaps(index)) {
+            const candidates = slots.map((slot, i) => i).filter(i => !overlaps(i));
+            candidates.sort((a, b) => usage[a] - usage[b]
+                || Math.abs(timeToMinutes(slots[a].start_time) - sm)
+                - Math.abs(timeToMinutes(slots[b].start_time) - sm));
+            index = candidates.length ? candidates[0] : -1;
+        }
+        const used = index >= 0 ? usage[index] : 0;
+        const type = index >= 0 ? 'adjust' : (slots.length < 16 ? 'add' : 'manual');
+        result.push({
+            key: key,
+            index: index,
+            title: type === 'adjust'
+                ? '把「' + slots[index].label + '」' + slots[index].start_time + '–' + slots[index].end_time + ' 改为 ' + group.start + '–' + group.end
+                : type === 'add' ? '新增节次 ' + group.start + '–' + group.end
+                    : '请手动新增节次：' + group.start + '–' + group.end,
+            periodLabel: index >= 0 ? slots[index].label : (type === 'add' ? '新增节次' : '请手动调整'),
+            oldText: index >= 0 ? slots[index].start_time + '–' + slots[index].end_time : '',
+            newStart: group.start,
+            newEnd: group.end,
+            newText: group.start + '–' + group.end,
+            count: group.count,
+            courseText: group.names.join('、') + (group.count > group.names.length ? ' 等 ' + group.count + ' 节' : ''),
+            type: type,
+            // 改的是正在使用的节次时给出提醒，仍允许应用，但用户心里有数
+            hint: used > 0 ? '该节次当前有 ' + used + ' 节课，改完后请检查这几节课' : '',
+        });
+    });
+    // 同一个节次只保留课程数最多的一条，避免逐条应用时互相覆盖
+    const byIndex = {};
+    result.forEach((item) => {
+        const id = item.index >= 0 ? 'p' + item.index : 'a' + item.key;
+        if (!byIndex[id] || item.count > byIndex[id].count) byIndex[id] = item;
+    });
+    return Object.keys(byIndex).map(key => byIndex[key]).sort((a, b) => a.index - b.index);
 }
 
 // 周视图：左时间轴 + 7 天可横向滚动的列
@@ -497,6 +602,7 @@ module.exports = {
     conflictLabel,
     dedupeCourses,
     snapCourseToPeriods,
+    remapCoursesToPeriods,
     clipText,
     sortCourses,
     colorOf,
@@ -504,6 +610,7 @@ module.exports = {
     styledCourses,
     normalizePeriods,
     unmatchedCourses,
+    buildPeriodSuggestions,
     buildWeekColumns,
     buildMonthCells,
     nextClass,

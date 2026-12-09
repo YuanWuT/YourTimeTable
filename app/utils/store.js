@@ -840,6 +840,40 @@ async function deleteAllData(session) {
             }
             counts[table] = removed;
         }
+        // 分享快照表是「公开读 + 仅作者写」，不能套用上面那套无 owner 过滤的
+        // select('id')：那样会把别人的分享也列出来。必须按 owner_id 收窄到本人，
+        // 服务端 RLS 会再兜一层「仅作者可删」，双重保证不误删他人快照。
+        // 注销后这些快照不应再被 token 访问到，故一并清理；失败不阻断主流程。
+        if (session && session.user && session.user.id) {
+            try {
+                let shareRemoved = 0;
+                for (let batch = 0; batch < 50; batch += 1) {
+                    const listed = await cloud.database.from('course_shares')
+                        .select('id').eq('owner_id', session.user.id).limit(200);
+                    if (listed && listed.error) { errors.push(listed.error); break; }
+                    const ids = ((listed && listed.data) || []).map(row => row.id);
+                    if (ids.length === 0) break;
+                    const deleted = await cloud.database.from('course_shares')
+                        .delete().eq('owner_id', session.user.id).in('id', ids).select('id');
+                    if (!deleted || deleted.error) {
+                        errors.push((deleted && deleted.error) || { message: '分享快照清理异常' });
+                        break;
+                    }
+                    shareRemoved += (deleted.data || []).length;
+                    if ((deleted.data || []).length < ids.length) break;
+                }
+                counts.course_shares = shareRemoved;
+            } catch (error) {
+                errors.push(clientError(error));
+            }
+        }
+        // 本机保存的「参考课表」副本也一并清除，避免注销后本机仍残留好友分享的课程。
+        try {
+            if (typeof wx !== 'undefined' && wx.removeStorageSync) wx.removeStorageSync(REFERENCE_KEY);
+            referenceMemoryCache = [];
+        } catch (error) {
+            // 本机存储清理失败不影响云端注销结果
+        }
         // 清理该用户的导入文件（云存储私有目录）。list/remove 失败不阻断数据库删除，
         // 但要如实回报，便于用户知晓残留。
         let filesRemoved = 0;
@@ -974,6 +1008,113 @@ async function getCourseShare(token) {
     }
 }
 
+// ===== 参考课表（好友分享后「仅查看、不覆盖自己课表」的副本）=====
+// 只存本机，不写云端 courses 表：既不会和自己的课混在一起，也完全不需要云端建表迁移。
+// wx 存储不可用时（如单测环境）用模块内变量兜底，保证方法永不抛异常。
+const REFERENCE_KEY = 'reference_timetables_v1';
+let referenceMemoryCache = [];
+
+function readReferences() {
+    try {
+        if (typeof wx !== 'undefined' && wx.getStorageSync) {
+            const raw = wx.getStorageSync(REFERENCE_KEY);
+            // 返回副本：调用方改名 / 删除时改动临时数组，不会污染内存缓存与本地存储
+            if (Array.isArray(raw)) return raw.slice();
+        }
+    } catch (error) {
+        // 读取失败时用内存缓存兜底，不让页面白屏
+    }
+    return referenceMemoryCache.slice();
+}
+
+function writeReferences(list) {
+    const rows = Array.isArray(list) ? list : [];
+    referenceMemoryCache = rows.slice();
+    try {
+        if (typeof wx !== 'undefined' && wx.setStorageSync) wx.setStorageSync(REFERENCE_KEY, rows);
+    } catch (error) {
+        // 存储写满 / 隐私模式禁用时用内存兜底
+    }
+    return rows;
+}
+
+function listReferences() {
+    const rows = readReferences().map(item => {
+        const row = item || {};
+        return {
+            id: row.id,
+            name: row.name || '未命名课表',
+            ownerName: row.ownerName || '',
+            courseCount: Array.isArray(row.courses) ? row.courses.length : 0,
+            createdAt: row.createdAt || '',
+        };
+    });
+    rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    return ok(rows);
+}
+
+function getReference(id) {
+    const key = String(id || '');
+    const row = readReferences().find(item => item && String(item.id) === key);
+    if (!row) return fail({ code: 'NOT_FOUND', message: '参考课表不存在或已被删除' });
+    return ok(row);
+}
+
+function saveReference(input) {
+    const source = input || {};
+    const courses = Array.isArray(source.courses) ? source.courses : [];
+    if (courses.length === 0) return fail({ code: 'EMPTY', message: '没有可保存的课程' });
+    const rows = readReferences();
+    const now = new Date().toISOString();
+    const row = {
+        id: 'ref_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+        name: text(source.name, '好友的课程表', 40).trim() || '好友的课程表',
+        ownerName: text(source.ownerName, '', 40),
+        createdAt: now,
+        // 只留课程模板字段，不携带任何个人归属 / 提醒偏好
+        courses: courses.map(course => {
+            const c = course || {};
+            return {
+                title: text(c.title, '', 60),
+                teacher: text(c.teacher, '', 60),
+                location: text(c.location, '', 80),
+                day_of_week: int(c.day_of_week, 1, 7, 1),
+                period_no: int(c.period_no, 0, 30, 0),
+                start_time: text(c.start_time, '08:00', 10),
+                end_time: text(c.end_time, '08:45', 10),
+                week_type: WEEK_TYPES.indexOf(c.week_type) >= 0 ? c.week_type : 'all',
+                color: COLOR_KEYS.indexOf(c.color) >= 0 ? c.color : 'blue',
+                note: text(c.note, '', NOTE_MAX_LENGTH),
+                course_mode: COURSE_MODES.indexOf(c.course_mode) >= 0 ? c.course_mode : 'term',
+                effect_start: normalizeDateText(c.effect_start),
+                effect_end: normalizeDateText(c.effect_end),
+            };
+        }).filter(item => item.title),
+    };
+    rows.unshift(row);
+    writeReferences(rows);
+    return ok(row);
+}
+
+function removeReference(id) {
+    const key = String(id || '');
+    const rows = readReferences().filter(item => !(item && String(item.id) === key));
+    writeReferences(rows);
+    return ok(true);
+}
+
+function renameReference(id, name) {
+    const key = String(id || '');
+    const nextName = text(name, '', 40).trim();
+    if (!nextName) return fail({ code: 'INVALID_NAME', message: '名称不能为空' });
+    const rows = readReferences();
+    const target = rows.find(item => item && String(item.id) === key);
+    if (!target) return fail({ code: 'NOT_FOUND', message: '参考课表不存在或已被删除' });
+    target.name = nextName;
+    writeReferences(rows);
+    return ok(nextName);
+}
+
 module.exports = {
     courseToRow,
     courseFromRow,
@@ -1004,6 +1145,11 @@ module.exports = {
     uploadImportFile,
     createCourseShare,
     getCourseShare,
+    listReferences,
+    getReference,
+    saveReference,
+    removeReference,
+    renameReference,
     exportAllData,
     deleteAllData,
 };
