@@ -5,6 +5,9 @@ const S = require('../../utils/schedule');
 
 const LEAD_OPTIONS = [0, 5, 10, 15, 20, 30, 45, 60];
 const PERIOD_COUNT_OPTIONS = [4, 5, 6, 7, 8, 10, 12];
+// 同步截止日期存本机：日历本来就写在这台手机的系统日历里，换设备需要重新同步。
+// 不占用云端字段，避免改数据库表。
+const CALENDAR_END_KEY = 'calendar_sync_end_date_v1';
 
 // 时间用「小时 / 分钟」两列滑动选择，跟课程编辑页一致，不再手动填冒号。
 const HOURS = [];
@@ -27,6 +30,28 @@ function decoratePeriods(list) {
         row.endParts = timeParts(row.end_time);
         return row;
     });
+}
+
+// 截止日期展示文案：空 = 不限；有值 = 精确到当天，并提示重复事件到那天为止。
+function endLabel(value) {
+    return value ? '同步到 ' + value + '（含当天，之后不再提醒）' : '不限（每周重复会一直延续）';
+}
+
+function readCalendarEnd() {
+    try {
+        return reminder.normalizeEndDate(wx.getStorageSync(CALENDAR_END_KEY), new Date());
+    } catch (error) {
+        return '';
+    }
+}
+
+function writeCalendarEnd(value) {
+    try {
+        if (value) wx.setStorageSync(CALENDAR_END_KEY, value);
+        else wx.removeStorageSync(CALENDAR_END_KEY);
+    } catch (error) {
+        // 隐私模式 / 存储写满时仅影响本机记忆，不阻断同步本身
+    }
 }
 
 // 写云端前去掉仅供界面使用的列，避免把多余字段带进数据库。
@@ -77,6 +102,10 @@ Page({
         calendarBusy: false,
         calendarConfirm: false,
         calendarAuthDenied: false,
+        // 同步截止日期：空表示不限（按原行为一直重复）；用户可设为学期末，避免几年后的提醒
+        calendarEndDate: '',
+        calendarEndText: '不限（每周重复会一直延续）',
+        deleteCalendarConfirm: false,
         periodCountOptions: PERIOD_COUNT_OPTIONS,
         periodCountLabels: PERIOD_COUNT_OPTIONS.map(n => n + ' 节'),
         periodCountIndex: 3,
@@ -150,6 +179,7 @@ Page({
         this.courses = courses;
         const remindCourseCount = courses.filter(course => course.remind === true).length;
         const calendarAuthDenied = (await reminder.calendarAuthorized()) === false;
+        const calendarEndDate = readCalendarEnd();
         let subscribeStatus = '未开启';
         try {
             const state = settings.subscribe_state ? JSON.parse(settings.subscribe_state) : null;
@@ -185,6 +215,8 @@ Page({
             courseCount: courses.length,
             remindCourseCount: remindCourseCount,
             calendarAuthDenied: calendarAuthDenied,
+            calendarEndDate: calendarEndDate,
+            calendarEndText: endLabel(calendarEndDate),
             periodCountOptions: countOptions,
             periodCountLabels: countOptions.map(n => n + ' 节'),
             periodCountIndex: Math.max(0, countOptions.indexOf(periods.length)),
@@ -318,6 +350,73 @@ Page({
         const before = this.snapshot();
         this.setData({ leadIndex: index, errorText: '' });
         await this.saveSettings({ default_lead: options[index] }, before);
+    },
+
+    // 选择同步截止日期：存本机（日历是本机系统数据），同步时按它截断重复事件。
+    onCalendarEndChange(event) {
+        const value = reminder.normalizeEndDate(event && event.detail && event.detail.value, new Date());
+        writeCalendarEnd(value);
+        this.setData({ calendarEndDate: value, calendarEndText: endLabel(value), errorText: '' });
+        wx.showToast({ title: value ? '已设置同步截止日期' : '已取消截止日期', icon: 'none' });
+    },
+
+    clearCalendarEnd() {
+        writeCalendarEnd('');
+        this.setData({ calendarEndDate: '', calendarEndText: endLabel(''), errorText: '' });
+        wx.showToast({ title: '已改为不限截止日期', icon: 'none' });
+    },
+
+    // 微信没有删除系统日历事件的接口，只能引导用户到系统日历手动删除。
+    // 这里同时提供一个「关闭所有课程提醒」入口，阻止以后再写入新的日历事件。
+    openDeleteCalendar() {
+        this.setData({ deleteCalendarConfirm: true });
+    },
+
+    cancelDeleteCalendar() {
+        this.setData({ deleteCalendarConfirm: false });
+    },
+
+    // 微信没有删除系统日历事件的 API。此按钮只关闭小程序内的提醒开关，
+    // 阻止以后再写入新事件；已写入的事件必须到手机系统日历手动删除。
+    // 因此绝不能提示「已完成」，要明确告诉用户还需在系统日历继续操作。
+    showManualDeleteModal(content) {
+        wx.showModal({
+            title: '还需在手机日历删除',
+            content: content,
+            showCancel: false,
+            confirmText: '我知道了',
+        });
+    },
+
+    async turnOffAllReminders() {
+        if (this.data.calendarBusy) return;
+        const ids = (this.courses || []).filter(course => course && course.remind === true).map(course => course.id);
+        if (ids.length === 0) {
+            // 没有可关闭的开关，但已写入系统日历的事件仍需手动删除，不能提示「已完成」
+            this.showManualDeleteModal(
+                '当前没有开启提醒的课程，无需再关闭开关。\n\n如果你之前同步过日历，手机系统日历里的事件不会自动删除，到点仍会响铃。请按上方的步骤在手机「日历」App 里手动删除。'
+            );
+            return;
+        }
+        this.setData({ calendarBusy: true });
+        let result;
+        try {
+            result = await store.setCoursesRemind(ids, false);
+        } catch (error) {
+            result = { error: { message: (error && error.message) || '关闭失败' } };
+        }
+        this.setData({ calendarBusy: false });
+        if (result && result.error) {
+            wx.showToast({ title: result.error.message || '关闭失败，请重试', icon: 'none' });
+            return;
+        }
+        // 同步更新内存与计数，页面即时反映，不必等下一轮 load。
+        // 保留删除说明面板打开，用户看完提示后可直接照着上方步骤操作。
+        this.courses = (this.courses || []).map(course => Object.assign({}, course, { remind: false }));
+        this.setData({ remindCourseCount: 0 });
+        this.showManualDeleteModal(
+            '已关闭所有课程的上课提醒开关，之后不会再向手机日历写入新事件。\n\n但已经写入手机日历的事件不会自动删除，到点仍会响铃。请按上方 iPhone / 安卓的步骤，在手机系统日历里手动删除。'
+        );
     },
 
     onPeriodInput(event) {
@@ -578,12 +677,14 @@ Page({
         // leadIndex 可能指向 load 时动态补进的非标准提前量（如 12 分钟），
         // 必须用当前展示的 leadOptions 取值，不能用固定的 LEAD_OPTIONS。
         const leadOptions = this.data.leadOptions || LEAD_OPTIONS;
-        const result = await reminder.syncCalendar(this.courses, this.data.termStart, leadOptions[this.data.leadIndex]);
+        const result = await reminder.syncCalendar(
+            this.courses, this.data.termStart, leadOptions[this.data.leadIndex], this.data.calendarEndDate,
+        );
         this.setData({ calendarBusy: false });
         if (result.error) {
-            if (result.error.code === 'NO_COURSE_REMIND') {
+            if (result.error.code === 'NO_COURSE_REMIND' || result.error.code === 'ALL_SKIPPED_BY_END') {
                 wx.showModal({
-                    title: '没有需要提醒的课程',
+                    title: result.error.code === 'ALL_SKIPPED_BY_END' ? '截止日期太早，没有写入提醒' : '没有需要提醒的课程',
                     content: result.error.message,
                     showCancel: false,
                     confirmText: '我知道了',
@@ -594,6 +695,17 @@ Page({
             return;
         }
         const info = result.data;
+        // 截止日期生效时明确告诉用户，避免以为同步失败
+        if (info.skippedByEnd > 0) {
+            wx.showModal({
+                title: '部分课程已按截止日期跳过',
+                content: '有 ' + info.skippedByEnd + ' 节课在 ' + info.endDate + ' 之后才上课，按你设置的同步截止日期没有写入日历。'
+                    + '\n\n如果想同步这些课，请到设置里把截止日期改晚或设为不限，再重新同步。',
+                showCancel: false,
+                confirmText: '我知道了',
+            });
+            return;
+        }
         // 一次最多写入 40 条日历事件，超出的部分原来是静默丢掉的，必须明确告诉用户
         if (info.truncated) {
             wx.showModal({
@@ -615,15 +727,18 @@ Page({
             });
             return;
         }
+        const suffix = info.endDate ? '（截止 ' + info.endDate + '）' : '';
         const message = info.failed > 0
-            ? '已写入 ' + info.added + ' 条，' + info.failed + ' 条未获授权'
-            : '已写入 ' + info.added + ' 条日历提醒';
+            ? '已写入 ' + info.added + ' 条，' + info.failed + ' 条未获授权' + suffix
+            : '已写入 ' + info.added + ' 条日历提醒' + suffix;
         wx.showToast({ title: message, icon: 'none' });
     },
 
     onRetry() {
         this.restore();
     },
+
+    noop() {},
 
     onUnload() {
         if (this.scrollTimer) { clearTimeout(this.scrollTimer); this.scrollTimer = null; }

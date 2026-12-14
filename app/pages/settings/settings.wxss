@@ -237,6 +237,50 @@
     line-height: 1.6;
 }
 
+.calendar-end-field {
+    padding-top: 20rpx;
+    border-top: 2rpx solid #e8ecf3;
+}
+
+.field-label-hint {
+    display: block;
+    margin-top: 10rpx;
+    font-size: 22rpx;
+    color: #8a94a6;
+    line-height: 1.6;
+}
+
+.calendar-delete-panel {
+    margin-top: 12rpx;
+    padding: 22rpx 24rpx;
+    background: #f7f9fd;
+    border: 2rpx solid #e2e7f0;
+    border-radius: 16rpx;
+}
+
+.delete-title {
+    display: block;
+    font-size: 26rpx;
+    font-weight: 600;
+    color: #1c2333;
+}
+
+.delete-desc {
+    display: block;
+    margin-top: 10rpx;
+    font-size: 23rpx;
+    color: #5a6478;
+    line-height: 1.6;
+}
+
+.delete-step {
+    display: block;
+    margin-top: 10rpx;
+    font-size: 23rpx;
+    color: #8a6200;
+    line-height: 1.6;
+}
+
 .calendar-auth-tip {
     margin-top: 12rpx;
     padding: 16rpx 20rpx;

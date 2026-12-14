@@ -124,11 +124,42 @@
                 </view>
                 <button class="ghost-btn remind-btn" loading="{{calendarBusy}}" disabled="{{calendarBusy}}" bindtap="syncCalendar">同步日历</button>
             </view>
+
+            <view class="field setting-field calendar-end-field">
+                <view class="row-between">
+                    <text class="field-label">同步截止日期</text>
+                    <text wx:if="{{calendarEndDate}}" class="link-text" bindtap="clearCalendarEnd">改为不限</text>
+                </view>
+                <picker mode="date" value="{{calendarEndDate}}" start="{{today}}" bindchange="onCalendarEndChange">
+                    <view class="picker-value">{{calendarEndText}} <text class="picker-arrow">›</text></view>
+                </picker>
+                <text class="field-label-hint">每学期课程不一定相同：设为本学期结束那天，重复提醒到那天为止，不会延续到几年后。</text>
+            </view>
+
+            <view class="remind-row">
+                <view class="grow">
+                    <text class="remind-title">删除日历提醒</text>
+                    <text class="remind-status">学期结束后清理手机日历里已写入的上课提醒</text>
+                </view>
+                <button class="plain-btn remind-btn" bindtap="openDeleteCalendar">查看方法</button>
+            </view>
+            <view wx:if="{{deleteCalendarConfirm}}" class="calendar-delete-panel" catchtap="noop">
+                <text class="delete-title">如何删除日历提醒</text>
+                <text class="delete-desc">微信不支持小程序直接删除手机系统日历里的事件，需要你在系统日历中手动删除。已写入的提醒不删除，到点仍会响铃。</text>
+                <text class="delete-step">① 苹果 iPhone：打开「日历」App → 找到「上课提醒 · 课程名」的事件 → 点「删除事件」；若提示属于「其他」日历，选「仅此事件」或「此事件及后续事件」。</text>
+                <text class="delete-step">② 安卓手机：打开系统「日历」App → 找到对应上课提醒 → 点进去选「删除」。若按周重复，选择「删除此事件及后续事件」一次清掉本学期。</text>
+                <text class="delete-desc">下面的按钮只关闭小程序里的提醒开关，阻止以后再写入新事件，不会删除手机日历里已有的事件。</text>
+                <view class="confirm-actions row">
+                    <button class="plain-btn grow" bindtap="cancelDeleteCalendar">知道了</button>
+                    <button class="primary-btn grow" loading="{{calendarBusy}}" disabled="{{calendarBusy}}" bindtap="turnOffAllReminders">关闭小程序提醒</button>
+                </view>
+            </view>
+
             <view wx:if="{{calendarAuthDenied}}" class="calendar-auth-tip">
                 <text>日历权限未开启：请在微信「我 → 设置 → 隐私 → 日历」中允许访问，否则无法写入提醒</text>
             </view>
             <view wx:if="{{calendarConfirm}}" class="calendar-confirm">
-                <text class="confirm-desc">会把已开提醒的 {{remindCourseCount}} 节课写入系统日历，到点由手机弹出通知。重复同步会产生重复事件，建议只在课表变动较大时同步一次。</text>
+                <text class="confirm-desc">会把已开提醒的 {{remindCourseCount}} 节课写入系统日历，到点由手机弹出通知。{{calendarEndDate ? '每周重复的课程会在 ' + calendarEndDate + ' 之后自动停止提醒。' : '当前未设截止日期，每周重复的课程会一直延续。'}}重复同步会产生重复事件，建议只在课表变动较大时同步一次。</text>
                 <view class="confirm-actions row">
                     <button class="plain-btn grow" bindtap="cancelCalendar">取消</button>
                     <button class="primary-btn grow" bindtap="confirmCalendar">确认写入</button>

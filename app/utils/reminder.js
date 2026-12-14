@@ -2,7 +2,7 @@
 // 说明：微信订阅消息的「定时推送」需要服务端定时发送能力，小程序端负责授权与保存订阅状态；
 // 手机日历提醒由端上直接写入系统日历，可立即生效，作为可用的本地提醒通道。
 const { SUBSCRIBE_TEMPLATE_IDS } = require('./config');
-const { addDays, dayOfWeek, parityOf, timeToMinutes, courseActiveOnDate } = require('./schedule');
+const { addDays, dayOfWeek, parityOf, timeToMinutes, courseActiveOnDate, parseDate, formatDate } = require('./schedule');
 
 function templatesReady() {
     return SUBSCRIBE_TEMPLATE_IDS.length > 0;
@@ -49,17 +49,38 @@ function seconds(date) {
     return Math.floor(date.getTime() / 1000);
 }
 
+// 把截止日期（YYYY-MM-DD）换成当天 23:59:59 的时间戳，
+// 作为 repeatEndTime：重复事件到这一天之后就不再响铃。
+function repeatEndOf(endDate) {
+    const day = parseDate(endDate);
+    if (!day) return 0;
+    return seconds(new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59));
+}
+
+// 规范化同步截止日期：合法 YYYY-MM-DD 且不在今天之前才生效，否则返回空表示不限。
+function normalizeEndDate(value, now) {
+    const day = parseDate(value);
+    if (!day) return '';
+    const today = now || new Date();
+    const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    return day.getTime() >= t.getTime() ? formatDate(day) : '';
+}
+
 // 找到某节课下一次真正会上的时间点（最多向后找 16 周）
-function nextOccurrences(course, termStart, count) {
+// endDate：同步截止日期（含）。用户可设「同步到本学期末」，避免每周重复事件无限延伸到几年后。
+function nextOccurrences(course, termStart, count, endDate) {
     const now = new Date();
     const result = [];
     const targetDay = Number(course.day_of_week) || 1;
     const type = course.week_type || 'all';
+    const limit = endDate ? parseDate(endDate) : null;
     // 单次 / 日期范围按日期生效，周次不参与筛选；老数据里可能残留 odd/even，
     // 若不跳过单双周判断，日期范围内的课会在「不对的周」被漏掉提醒。
     const dated = course.course_mode === 'once' || course.course_mode === 'range';
     for (let i = 0; i < 112 && result.length < count; i += 1) {
         const date = addDays(now, i);
+        // 超过同步截止日期就不再生成；截止日当天最后一节课仍保留。
+        if (limit && date.getTime() > limit.getTime()) break;
         if (dayOfWeek(date) !== targetDay) continue;
         // 单次 / 日期范围课程只在生效日期内生成提醒，避免过期课程还弹通知
         if (!courseActiveOnDate(course, date)) continue;
@@ -147,7 +168,7 @@ function authorizeCalendar() {
     });
 }
 
-async function syncCalendar(courses, termStart, defaultLead) {
+async function syncCalendar(courses, termStart, defaultLead, endDate) {
     if (!courses || courses.length === 0) {
         return { data: { added: 0, skipped: 0 }, error: { code: 'EMPTY', message: '还没有课程，先添加课程再同步日历' } };
     }
@@ -156,7 +177,11 @@ async function syncCalendar(courses, termStart, defaultLead) {
     }
     const tasks = [];
     const now = new Date();
+    // 同步截止日期：让每周重复事件在学期末自动停止，避免写进几年后的日历。
+    const end = normalizeEndDate(endDate, now);
+    const repeatEnd = end ? repeatEndOf(end) : 0;
     let skipped = 0;
+    let skippedByEnd = 0;
     let alarmAdjusted = 0;
     courses.forEach((course) => {
         // 只有用户显式开启提醒的课程才写入系统日历。全局开关与单课开关
@@ -174,11 +199,13 @@ async function syncCalendar(courses, termStart, defaultLead) {
             // 取两次：第一次若因临近上课导致「提前提醒」时刻已过，只把这一次降级为
             // 上课时刻响铃；重复事件从第二次开始，仍保留原来的提前量。
             // 否则降级会作用于整条重复事件，之后每周都变成上课时刻才响。
-            const list = nextOccurrences(course, termStart, 2);
+            const list = nextOccurrences(course, termStart, 2, end);
             if (list.length === 0) {
-                skipped += 1;
+                if (end) skippedByEnd += 1; else skipped += 1;
                 return;
             }
+            // repeatEndTime 让重复事件到截止日自动停止；不设截止时保持原行为（一直重复）。
+            const repeatExtra = repeatEnd ? { repeatInterval: 'week', repeatEndTime: repeatEnd } : { repeatInterval: 'week' };
             const firstPayload = calendarPayload(course, list[0].start, list[0].end, leadMinutes, now);
             if (firstPayload._alarmAdjusted) {
                 delete firstPayload._alarmAdjusted;
@@ -189,23 +216,23 @@ async function syncCalendar(courses, termStart, defaultLead) {
                     delete repeatPayload._alarmAdjusted;
                     tasks.push(callCalendar('addPhoneRepeatCalendar', Object.assign(
                         repeatPayload,
-                        { repeatInterval: 'week' },
+                        repeatExtra,
                     )));
                 }
             } else {
                 delete firstPayload._alarmAdjusted;
                 tasks.push(callCalendar('addPhoneRepeatCalendar', Object.assign(
                     firstPayload,
-                    { repeatInterval: 'week' },
+                    repeatExtra,
                 )));
             }
         } else {
             // 系统日历只支持按周重复，单/双周课程改为写入未来 6 次单次事件，避免错周误提醒。
             // 日期范围课程写满整个生效区间（受总数 40 上限约束），到期后自然不再响铃。
             const wanted = course.course_mode === 'range' ? 40 : 6;
-            const list = nextOccurrences(course, termStart, wanted);
+            const list = nextOccurrences(course, termStart, wanted, end);
             if (list.length === 0) {
-                skipped += 1;
+                if (end) skippedByEnd += 1; else skipped += 1;
                 return;
             }
             list.forEach((item) => {
@@ -217,9 +244,15 @@ async function syncCalendar(courses, termStart, defaultLead) {
         }
     });
     if (tasks.length === 0) {
+        // 全部被截止日期拦下时，优先给出「截止日期太早」的提示，
+        // 不能误报成「没开提醒」——用户明明开了，只是设的截止日太近。
+        const onlyByEnd = skippedByEnd > 0 && skipped === 0;
         return {
-            data: { added: 0, skipped: skipped },
-            error: {
+            data: { added: 0, skipped: skipped, skippedByEnd: skippedByEnd, endDate: end },
+            error: onlyByEnd ? {
+                code: 'ALL_SKIPPED_BY_END',
+                message: '你设置的同步截止日期是 ' + end + '，这些课程在此之后才上课，没有写入日历。请到设置里把截止日期改晚，或设为不限后重新同步。',
+            } : {
                 code: 'NO_COURSE_REMIND',
                 message: '没有开启提醒的课程。请打开单节课的「上课提醒」开关，或在首页批量开提醒后再同步',
             },
@@ -234,6 +267,8 @@ async function syncCalendar(courses, termStart, defaultLead) {
             added: added,
             failed: results.length - added,
             skipped: skipped,
+            skippedByEnd: skippedByEnd,
+            endDate: end,
             truncated: tasks.length > limited.length,
             alarmAdjusted: alarmAdjusted,
         },
@@ -247,4 +282,6 @@ module.exports = {
     syncCalendar,
     calendarAuthorized,
     authorizeCalendar,
+    normalizeEndDate,
+    repeatEndOf,
 };
